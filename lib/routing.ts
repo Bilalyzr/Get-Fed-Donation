@@ -19,14 +19,16 @@ const ROLE_AGNOSTIC_PREFIXES = ["/profile", "/about", "/how-it-works", "/"];
  *  when they are same-origin (withAuth builds absolute callbackUrls), and are
  *  reduced to their pathname — anything else is rejected outright. */
 function toSafeRelative(url: string | null | undefined): string | null {
-  if (!url) return null;
+  if (!url || url.includes("\\")) return null;
   if (url.startsWith("/") && !url.startsWith("//") && !url.includes("://")) return url;
   if (
     typeof window !== "undefined" &&
     window.location.origin &&
     url.startsWith(window.location.origin + "/")
   ) {
-    return url.slice(window.location.origin.length) || "/";
+    const sliced = url.slice(window.location.origin.length) || "/";
+    if (sliced.startsWith("//") || sliced.includes("://")) return null;
+    return sliced;
   }
   return null;
 }
@@ -39,7 +41,8 @@ export function sanitizeCallbackUrl(
   role: string | undefined | null,
   callbackUrl: string | null | undefined
 ): string {
-  const home = ROLE_HOME[role ?? ""] ?? "/login";
+  if (!role || !(role in ROLE_HOME)) return "/login";
+  const home = ROLE_HOME[role];
 
   const relative = toSafeRelative(callbackUrl);
   if (!relative) return home;
@@ -47,9 +50,14 @@ export function sanitizeCallbackUrl(
     return home;
   }
 
-  const allowedArea = role === "PROVIDER" ? "/provider" : role === "RECIPIENT" ? "/recipient" : "/admin";
+  const allowedArea =
+    role === "PROVIDER" ? "/provider" : role === "RECIPIENT" ? "/recipient" : "/admin";
+  const matchesArea =
+    relative === allowedArea ||
+    relative.startsWith(allowedArea + "/") ||
+    relative.startsWith(allowedArea + "?");
   const roleAppropriate =
-    relative.startsWith(allowedArea) ||
+    matchesArea ||
     ROLE_AGNOSTIC_PREFIXES.some((prefix) => relative === prefix);
 
   return roleAppropriate ? relative : home;

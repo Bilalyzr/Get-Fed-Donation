@@ -26,27 +26,43 @@ export function SmoothScroll({ children }: { children: React.ReactNode }) {
     });
 
     let raf = 0;
-    let running = true;
+    let active = false;
+
     const loop = (time: number) => {
       lenis.raf(time);
-      if (running) raf = requestAnimationFrame(loop);
+      if (lenis.isScrolling && !document.hidden) {
+        raf = requestAnimationFrame(loop);
+      } else {
+        active = false;
+        raf = 0;
+      }
     };
-    raf = requestAnimationFrame(loop);
+
+    const kick = () => {
+      if (!active && !document.hidden) {
+        active = true;
+        raf = requestAnimationFrame(loop);
+      }
+    };
+
+    window.addEventListener("wheel", kick, { passive: true });
+    window.addEventListener("keydown", kick, { passive: true });
+    lenis.on("scroll", kick);
 
     const onVisibility = () => {
-      if (document.hidden) {
-        running = false;
+      if (document.hidden && active) {
+        active = false;
         cancelAnimationFrame(raf);
-      } else if (!running) {
-        running = true;
-        raf = requestAnimationFrame(loop);
+        raf = 0;
       }
     };
     document.addEventListener("visibilitychange", onVisibility);
 
     return () => {
-      running = false;
+      active = false;
       cancelAnimationFrame(raf);
+      window.removeEventListener("wheel", kick);
+      window.removeEventListener("keydown", kick);
       document.removeEventListener("visibilitychange", onVisibility);
       lenis.destroy();
     };

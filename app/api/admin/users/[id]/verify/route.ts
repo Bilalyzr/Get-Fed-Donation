@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { requireRole } from "@/lib/session";
+import { requireRole, invalidateUserAuthCache } from "@/lib/session";
 import { ok, withApi, AppError, ERROR_CODES } from "@/lib/api";
 import { audit, AUDIT_ACTIONS } from "@/lib/audit";
 import { createNotifications } from "@/lib/notifications";
@@ -60,6 +60,8 @@ export const POST = withApi<{ params: { id: string } }>(async (req, { params }) 
 
     return u;
   });
+
+  invalidateUserAuthCache(params.id);
 
   return ok({ user: updated, message: `Verification status set to ${status}.` });
 });

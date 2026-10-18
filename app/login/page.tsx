@@ -6,7 +6,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import { signIn, getSession, useSession } from "next-auth/react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { LogIn, AlertTriangle, Loader2 } from "lucide-react";
+import { LogIn, AlertTriangle, Loader2, Eye, EyeOff, Sparkles } from "lucide-react";
 import { loginSchema, type LoginInput } from "@/lib/validators";
 import { Logo } from "@/components/Logo";
 import { BackButton } from "@/components/BackButton";
@@ -18,6 +18,7 @@ function LoginForm() {
   const router = useRouter();
   const { data: session, status } = useSession();
   const [authError, setAuthError] = useState<string | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
 
   const rawCallbackUrl = searchParams.get("callbackUrl");
 
@@ -32,6 +33,7 @@ function LoginForm() {
   const {
     register,
     handleSubmit,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm<LoginInput>({
     resolver: zodResolver(loginSchema),
@@ -45,6 +47,12 @@ function LoginForm() {
         <p className="text-sm font-medium text-zen-muted">Already signed in. Taking you to your dashboard…</p>
       </div>
     );
+  }
+
+  function fillDemo(email: string) {
+    setAuthError(null);
+    setValue("email", email, { shouldValidate: true });
+    setValue("password", "Password123!", { shouldValidate: true });
   }
 
   async function onSubmit(data: LoginInput) {
@@ -94,6 +102,40 @@ function LoginForm() {
         </p>
       )}
 
+      {/* 1-Click Demo Credentials Bar */}
+      <div className="rounded-xl border border-zen-border bg-page/50 p-3">
+        <div className="flex items-center justify-between mb-2">
+          <span className="flex items-center gap-1.5 text-[11px] font-mono font-bold uppercase tracking-wider text-primary">
+            <Sparkles className="h-3 w-3" />
+            <span>Quick Demo Fill</span>
+          </span>
+          <span className="text-[10px] font-mono text-zen-muted">1-Click Role Switch</span>
+        </div>
+        <div className="grid grid-cols-3 gap-2">
+          <button
+            type="button"
+            onClick={() => fillDemo("canteen@college.edu")}
+            className="rounded-lg border border-zen-border bg-white px-2.5 py-1.5 text-xs font-semibold text-ink hover:border-primary-soft hover:bg-surface-soft active:scale-95 transition-all"
+          >
+            Provider
+          </button>
+          <button
+            type="button"
+            onClick={() => fillDemo("hope@kitchen.org")}
+            className="rounded-lg border border-zen-border bg-white px-2.5 py-1.5 text-xs font-semibold text-ink hover:border-primary-soft hover:bg-surface-soft active:scale-95 transition-all"
+          >
+            Recipient
+          </button>
+          <button
+            type="button"
+            onClick={() => fillDemo("admin@getfed.dev")}
+            className="rounded-lg border border-zen-border bg-white px-2.5 py-1.5 text-xs font-semibold text-ink hover:border-primary-soft hover:bg-surface-soft active:scale-95 transition-all"
+          >
+            Admin
+          </button>
+        </div>
+      </div>
+
       <div>
         <label htmlFor="email" className="mb-1.5 block text-sm font-medium text-zen-text">
           Email
@@ -119,16 +161,26 @@ function LoginForm() {
         <label htmlFor="password" className="mb-1.5 block text-sm font-medium text-zen-text">
           Password
         </label>
-        <input
-          id="password"
-          type="password"
-          autoComplete="current-password"
-          className="block w-full rounded-lg border-0 bg-page/70 px-3.5 py-2.5 text-sm text-ink ring-1 ring-inset ring-zen-border placeholder:text-zen-faint focus:ring-2 focus:ring-inset focus:ring-primary"
-          placeholder="••••••••"
-          aria-invalid={!!errors.password}
-          aria-describedby={errors.password ? "password-error" : undefined}
-          {...register("password")}
-        />
+        <div className="relative">
+          <input
+            id="password"
+            type={showPassword ? "text" : "password"}
+            autoComplete="current-password"
+            className="block w-full rounded-lg border-0 bg-page/70 px-3.5 py-2.5 pr-10 text-sm text-ink ring-1 ring-inset ring-zen-border placeholder:text-zen-faint focus:ring-2 focus:ring-inset focus:ring-primary"
+            placeholder="••••••••"
+            aria-invalid={!!errors.password}
+            aria-describedby={errors.password ? "password-error" : undefined}
+            {...register("password")}
+          />
+          <button
+            type="button"
+            onClick={() => setShowPassword((s) => !s)}
+            aria-label={showPassword ? "Hide password" : "Show password"}
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-zen-muted hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+          >
+            {showPassword ? <EyeOff className="h-4 w-4" aria-hidden /> : <Eye className="h-4 w-4" aria-hidden />}
+          </button>
+        </div>
         {errors.password && (
           <p id="password-error" className="mt-1 text-xs text-rose-600" role="alert">
             {errors.password.message}

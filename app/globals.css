@@ -6,10 +6,7 @@
    public/fonts/ when present; until then headings fall back to Bodoni Moda. */
 @font-face {
   font-family: "Melloida";
-  src:
-    local("Melloida"),
-    url("/fonts/MelloidaDemo.ttf") format("truetype"),
-    url("/fonts/MelloidaDemo.otf") format("opentype");
+  src: local("Melloida");
   font-weight: 400 800;
   font-style: normal;
   font-display: swap;

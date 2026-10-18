@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/session";
-import { ok, withApi } from "@/lib/api";
+import { ok, fail, ERROR_CODES, withApi } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
 
@@ -24,7 +24,7 @@ export const GET = withApi(async () => {
       _count: { select: { listings: true, claims: true } },
     },
   });
-  if (!user) return ok(null, 404);
+  if (!user) return fail(ERROR_CODES.NOT_FOUND, "Account not found.", 404);
 
   return ok({
     ...user,

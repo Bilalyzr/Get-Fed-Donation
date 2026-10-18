@@ -25,22 +25,44 @@ export function CountUp({
   const [display, setDisplay] = useState(0);
   const started = useRef(false);
 
+  const prevValue = useRef(0);
+
   useEffect(() => {
     const node = ref.current;
     if (!node) return;
 
-    function run() {
-      if (started.current) return;
-      started.current = true;
+    let rafId = 0;
+
+    function animateTo(targetVal: number) {
+      const fromVal = prevValue.current;
+      prevValue.current = targetVal;
+      if (fromVal === targetVal) {
+        setDisplay(targetVal);
+        return;
+      }
       const start = performance.now();
       const tick = (now: number) => {
         const progress = Math.min((now - start) / (duration * 1000), 1);
         const eased = 1 - Math.pow(1 - progress, 3); // ease-out cubic
-        setDisplay(value * eased);
-        if (progress < 1) requestAnimationFrame(tick);
-        else setDisplay(value);
+        setDisplay(fromVal + (targetVal - fromVal) * eased);
+        if (progress < 1) {
+          rafId = requestAnimationFrame(tick);
+        } else {
+          setDisplay(targetVal);
+        }
       };
-      requestAnimationFrame(tick);
+      rafId = requestAnimationFrame(tick);
+    }
+
+    if (started.current) {
+      animateTo(value);
+      return () => cancelAnimationFrame(rafId);
+    }
+
+    function runInitial() {
+      if (started.current) return;
+      started.current = true;
+      animateTo(value);
     }
 
     // Fallback: already within the viewport on mount → run immediately.
@@ -48,21 +70,24 @@ export function CountUp({
     const inViewport =
       rect.top < window.innerHeight * 0.95 && rect.bottom > 0;
     if (inViewport) {
-      run();
-      return;
+      runInitial();
+      return () => cancelAnimationFrame(rafId);
     }
 
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (entry.isIntersecting) {
-          run();
+          runInitial();
           observer.disconnect();
         }
       },
       { threshold: 0.3 }
     );
     observer.observe(node);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(rafId);
+    };
   }, [value, duration]);
 
   return (

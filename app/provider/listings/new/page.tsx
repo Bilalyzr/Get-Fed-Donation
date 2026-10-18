@@ -72,11 +72,21 @@ export default function NewListingPage() {
       pickupAddress: "Central Campus Dining, Main Hall B, University Campus",
       latitude: 12.9716,
       longitude: 77.5946,
-      notes: "Please arrive at the service dock with thermal carriers.",
-      allergenNotes: "Contains dairy and gluten; prepared in a nut-free facility.",
-      packagingType: "Individually sealed meal boxes",
+      notes: "",
+      allergenNotes: "",
+      packagingType: "",
     },
   });
+
+  function setWindowMinutes(mins: number) {
+    const now = new Date();
+    setValue("availableFrom", toLocalDatetimeString(now) as unknown as Date, { shouldValidate: true });
+    setValue(
+      "pickupDeadline",
+      toLocalDatetimeString(new Date(now.getTime() + mins * 60_000)) as unknown as Date,
+      { shouldValidate: true }
+    );
+  }
 
   function useMyLocation() {
     if (!("geolocation" in navigator)) {
@@ -310,10 +320,29 @@ export default function NewListingPage() {
 
         {/* Section 2: Timing & Perishability Windows */}
         <fieldset className="space-y-4">
-          <legend className="font-serif text-lg font-bold text-ink flex items-center gap-2 border-b border-zen-border pb-2 w-full">
-            <Clock className="h-4 w-4 text-primary" />
-            <span>2. Perishability & Pickup Window</span>
-          </legend>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zen-border pb-2">
+            <legend className="font-serif text-lg font-bold text-ink flex items-center gap-2">
+              <Clock className="h-4 w-4 text-primary" />
+              <span>2. Perishability & Pickup Window</span>
+            </legend>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-mono text-zen-muted mr-1">Quick cutoff:</span>
+              {[
+                { label: "+60m", mins: 60 },
+                { label: "+90m (Std)", mins: 90 },
+                { label: "+2h", mins: 120 },
+              ].map((w) => (
+                <button
+                  key={w.mins}
+                  type="button"
+                  onClick={() => setWindowMinutes(w.mins)}
+                  className="rounded-lg border border-zen-border bg-page px-2.5 py-1 text-[11px] font-mono font-semibold text-ink hover:border-primary hover:bg-primary-faint/50 active:scale-95 transition-all"
+                >
+                  {w.label}
+                </button>
+              ))}
+            </div>
+          </div>
 
           <div className="grid gap-4 sm:grid-cols-3">
             <div>

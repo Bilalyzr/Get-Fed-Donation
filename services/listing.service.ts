@@ -189,6 +189,7 @@ export async function cancelListing(
   providerId: string
 ): Promise<FoodListing> {
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "FoodListing" WHERE id = ${listingId} FOR UPDATE`;
     const listing = await tx.foodListing.findUnique({
       where: { id: listingId },
       include: { claims: true },

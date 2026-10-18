@@ -43,7 +43,7 @@ const FCM_ENABLED = Boolean(
  * silently when credentials are absent.
  */
 async function deliverViaFcm(payloads: NotificationPayload[]): Promise<void> {
-  if (!FCM_ENABLED) return;
+  if (!FCM_ENABLED || payloads.length === 0) return;
   try {
     const account = JSON.parse(process.env.FCM_SERVICE_ACCOUNT_JSON as string);
     // Token-based OAuth2 for FCM v1 (only exercised when configured).
@@ -56,30 +56,36 @@ async function deliverViaFcm(payloads: NotificationPayload[]): Promise<void> {
           grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
           assertion: buildJwt(account),
         }),
+        signal: AbortSignal.timeout(4_000),
       }
     );
     if (!tokenRes.ok) throw new Error(`FCM auth failed: ${tokenRes.status}`);
     const { access_token } = (await tokenRes.json()) as { access_token: string };
-    // No per-user device tokens are stored in the MVP; project-wide topic
-    // delivery keeps this integration demonstrable without extra models.
-    await fetch(
-      `https://fcm.googleapis.com/v1/projects/${process.env.FCM_PROJECT_ID}/messages:send`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${access_token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          message: {
-            topic: "all-users",
-            notification: {
-              title: payloads[0].title,
-              body: payloads[0].message,
+    // Deliver to per-user topic (`user-${userId}`) so private notification
+    // payloads (such as pickup addresses) are never broadcast globally.
+    await Promise.allSettled(
+      payloads.map((item) =>
+        fetch(
+          `https://fcm.googleapis.com/v1/projects/${process.env.FCM_PROJECT_ID}/messages:send`,
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${access_token}`,
+              "Content-Type": "application/json",
             },
-          },
-        }),
-      }
+            body: JSON.stringify({
+              message: {
+                topic: `user-${item.userId.replace(/[^a-zA-Z0-9-_.~%]/g, "_")}`,
+                notification: {
+                  title: item.title,
+                  body: item.message,
+                },
+              },
+            }),
+            signal: AbortSignal.timeout(4_000),
+          }
+        )
+      )
     );
   } catch (error) {
     console.warn("[notifications] FCM delivery skipped:", error);

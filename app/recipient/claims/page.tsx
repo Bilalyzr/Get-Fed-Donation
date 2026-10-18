@@ -259,13 +259,21 @@ export default function RecipientClaimsPage() {
                         </button>
                       )}
 
+                      <Link
+                        href={`/recipient/tracking/${claim.id}`}
+                        className="inline-flex items-center gap-1 rounded-xl border border-zen-border bg-white px-3 py-2 text-xs font-semibold text-zen-text hover:bg-surface-soft transition-all"
+                      >
+                        <Navigation className="h-3 w-3 text-primary" />
+                        <span>Live Track</span>
+                      </Link>
+
                       <a
-                        href={`https://www.openstreetmap.org/directions?to=${claim.listing.latitude},${claim.listing.longitude}`}
+                        href={`https://www.openstreetmap.org/directions?to=${claim.listing.latitude}%2C${claim.listing.longitude}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 rounded-xl border border-zen-border bg-white px-3 py-2 text-xs font-semibold text-zen-text hover:bg-surface-soft transition-all"
                       >
-                        <Navigation className="h-3 w-3 text-primary" />
+                        <MapPin className="h-3 w-3 text-primary" />
                         <span>Map</span>
                       </a>
 

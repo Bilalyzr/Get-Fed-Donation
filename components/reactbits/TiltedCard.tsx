@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef } from "react";
 
 // TiltedCard (reactbits.dev pattern) — subtle 3D tilt following the cursor
 // with a moving specular highlight. Disabled on touch/reduced-motion via CSS.
@@ -15,27 +15,30 @@ export function TiltedCard({
   maxTilt?: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [style, setStyle] = useState<React.CSSProperties>({});
 
   function onMove(event: React.MouseEvent<HTMLDivElement>) {
-    const rect = ref.current?.getBoundingClientRect();
-    if (!rect) return;
+    const node = ref.current;
+    if (!node) return;
+    const rect = node.getBoundingClientRect();
     const px = (event.clientX - rect.left) / rect.width - 0.5;
     const py = (event.clientY - rect.top) / rect.height - 0.5;
-    setStyle({
-      transform: `perspective(900px) rotateX(${(-py * maxTilt).toFixed(2)}deg) rotateY(${(px * maxTilt).toFixed(2)}deg) translateZ(0)`,
-      ["--fws-tilt-x" as string]: `${(px * 100 + 50).toFixed(1)}%`,
-      ["--fws-tilt-y" as string]: `${(py * 100 + 50).toFixed(1)}%`,
-    });
+    node.style.transform = `perspective(900px) rotateX(${(-py * maxTilt).toFixed(2)}deg) rotateY(${(px * maxTilt).toFixed(2)}deg) translateZ(0)`;
+    node.style.setProperty("--fws-tilt-x", `${(px * 100 + 50).toFixed(1)}%`);
+    node.style.setProperty("--fws-tilt-y", `${(py * 100 + 50).toFixed(1)}%`);
+  }
+
+  function onLeave() {
+    const node = ref.current;
+    if (!node) return;
+    node.style.transform = "perspective(900px) rotateX(0deg) rotateY(0deg)";
   }
 
   return (
     <div
       ref={ref}
       className={`fws-tilt group/tilt ${className}`}
-      style={style}
       onMouseMove={onMove}
-      onMouseLeave={() => setStyle({ transform: "perspective(900px) rotateX(0deg) rotateY(0deg)" })}
+      onMouseLeave={onLeave}
     >
       {children}
     </div>

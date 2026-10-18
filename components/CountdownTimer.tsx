@@ -32,10 +32,21 @@ export function CountdownTimer({
   const [remaining, setRemaining] = useState(() => target - Date.now());
 
   useEffect(() => {
-    const interval = setInterval(() => {
-      setRemaining(target - Date.now());
-    }, 1000);
-    return () => clearInterval(interval);
+    const initial = target - Date.now();
+    setRemaining(initial);
+    if (initial <= 0) return;
+
+    let timer: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      const diff = target - Date.now();
+      setRemaining(diff);
+      if (diff <= 0) return;
+      // When > 1 hour remains, format() only displays hours & minutes, so 15s ticks avoid per-second re-render storms
+      const delay = diff > 60 * 60_000 ? 15_000 : 1_000;
+      timer = setTimeout(schedule, delay);
+    };
+    timer = setTimeout(schedule, initial > 60 * 60_000 ? 15_000 : 1_000);
+    return () => clearTimeout(timer);
   }, [target]);
 
   const urgent = remaining > 0 && remaining < 30 * 60_000;

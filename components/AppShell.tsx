@@ -13,6 +13,7 @@ import {
   ShoppingBasket,
   QrCode,
   UserCircle,
+  SlidersHorizontal,
   Menu,
   X,
   LogOut,
@@ -38,7 +39,6 @@ const NAV: Record<string, NavItem[]> = {
   PROVIDER: [
     { href: "/provider/dashboard", label: "Dashboard", icon: LayoutDashboard },
     { href: "/provider/listings", label: "Listings", icon: ListOrdered },
-    { href: "/provider/listings/new", label: "New Listing", icon: PlusCircle },
     { href: "/provider/claims", label: "Claims", icon: ClipboardList },
     { href: "/provider/scanner", label: "Scanner", icon: ScanLine },
     { href: "/provider/analytics", label: "Analytics", icon: BarChart3 },
@@ -49,7 +49,8 @@ const NAV: Record<string, NavItem[]> = {
     { href: "/recipient/food", label: "Discover Food", icon: ShoppingBasket },
     { href: "/recipient/claims", label: "My Claims", icon: ClipboardList },
     { href: "/recipient/qr", label: "My QR", icon: QrCode },
-    { href: "/recipient/profile", label: "Profile", icon: UserCircle },
+    { href: "/recipient/profile", label: "Match Preferences", icon: SlidersHorizontal },
+    { href: "/profile", label: "My Account", icon: UserCircle },
   ],
   ADMIN: [
     { href: "/admin", label: "Overview", icon: LayoutDashboard },
@@ -100,6 +101,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     await signOut({ callbackUrl: "/login" });
   }
 
+  function isNavItemActive(itemHref: string): boolean {
+    if (pathname === itemHref) return true;
+    if (itemHref === homeByRole[role ?? ""]) return false;
+    if (itemHref === "/provider/listings" && pathname === "/provider/listings/new") return false;
+    return pathname.startsWith(`${itemHref}/`);
+  }
+
   // ---------------------------------------------------------------------
   // Sidebar content — `collapsed` only applies to the desktop rail; the
   // mobile drawer always renders the expanded layout.
@@ -143,15 +151,35 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             )}
           </div>
 
+        {/* Dedicated Provider Primary CTA */}
+        {role === "PROVIDER" && (
+          <div className={`px-3 pt-4 ${collapsedMode ? "px-2" : ""}`}>
+            <Link
+              href="/provider/listings/new"
+              onClick={() => setMenuOpen(false)}
+              title={collapsedMode ? "New Listing" : undefined}
+              aria-label={collapsedMode ? "New Listing" : undefined}
+              className={`flex items-center justify-center rounded-xl border border-page/30 text-xs font-bold uppercase tracking-wider transition-all shadow-subtle ${
+                collapsedMode ? "py-2.5 px-0" : "gap-2 px-3.5 py-2.5"
+              } ${
+                pathname === "/provider/listings/new"
+                  ? "bg-page text-primary-hover"
+                  : "bg-white/15 text-page hover:bg-page hover:text-primary-hover"
+              }`}
+            >
+              <PlusCircle className="h-4 w-4 shrink-0" aria-hidden />
+              {!collapsedMode && <span>+ Publish Surplus</span>}
+            </Link>
+          </div>
+        )}
+
         {/* Nav List */}
         <nav
           className={`flex-1 space-y-1 overflow-y-auto px-3 py-4 ${collapsedMode ? "px-2" : ""}`}
           aria-label="Sidebar Primary"
         >
           {items.map((item) => {
-            const active =
-              pathname === item.href ||
-              (item.href !== homeByRole[role ?? ""] && pathname.startsWith(item.href));
+            const active = isNavItemActive(item.href);
             const Icon = item.icon;
             return (
               <Link
@@ -307,16 +335,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </span>
             <span className="text-zen-border font-light">/</span>
             <span className="text-xs font-serif font-bold text-ink">
-              {items.find((i) => pathname === i.href || (i.href !== homeByRole[role ?? ""] && pathname.startsWith(i.href)))?.label ?? "Terminal"}
+              {pathname === "/provider/listings/new"
+                ? "New Listing"
+                : items.find((i) => isNavItemActive(i.href))?.label ?? "Workspace"}
             </span>
           </div>
 
           <div className="flex items-center gap-4">
-            <div className="hidden lg:flex items-center gap-2 rounded-full border border-zen-border bg-page/70 px-3 py-1 text-[11px] font-mono text-ink">
-              <span className="h-2 w-2 rounded-full bg-primary animate-pulse" />
-              <span>Campus Grid · Active</span>
-            </div>
-
             {role === "RECIPIENT" && session?.user?.verificationStatus !== "VERIFIED" && (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3 py-0.5 text-[11px] font-semibold text-amber-800 shadow-subtle">
                 <ShieldCheck className="h-3.5 w-3.5 text-amber-600" aria-hidden />
@@ -324,7 +349,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </span>
             )}
 
-            <div className="flex items-center gap-2 pl-2 border-l border-zen-border">
+            <div className="flex items-center gap-2">
               <NotificationBell />
             </div>
           </div>

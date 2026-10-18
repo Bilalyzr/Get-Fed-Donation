@@ -59,14 +59,9 @@ export const POST = withApi(async (req: Request) => {
   const listing = await createListing(user.id, input);
 
   // Fire-and-forget matching notifications (PRD §22 flow step 9).
-  const created = await prisma.foodListing.findUnique({
-    where: { id: listing.id },
-  });
-  if (created) {
-    void notifyMatchesForListing(created).catch((err) =>
-      console.error("[matching] notification failed:", err)
-    );
-  }
+  void notifyMatchesForListing(listing).catch((err) =>
+    console.error("[matching] notification failed:", err)
+  );
 
   return ok({ listing, message: "Listing published successfully." }, 201);
 });

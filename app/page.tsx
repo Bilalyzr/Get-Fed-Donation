@@ -5,11 +5,9 @@ import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { motion, useReducedMotion } from "framer-motion";
 import { Clock3, MapPin, Scale, QrCode, BellRing, BarChart3, ArrowRight, Sparkles, Layers, Leaf, ChevronRight } from "lucide-react";
-import { CustomCursor } from "@/components/cinematic/CustomCursor";
 import { CinematicNavbar } from "@/components/cinematic/CinematicNavbar";
 import { CinematicFooter } from "@/components/cinematic/CinematicFooter";
 import { HeroDispatchRadar } from "@/components/cinematic/HeroDispatchRadar";
-import { SurplusSimulator } from "@/components/cinematic/SurplusSimulator";
 import { InteractiveClaimDemo } from "@/components/cinematic/InteractiveClaimDemo";
 import { CountUp } from "@/components/reactbits";
 
@@ -26,9 +24,6 @@ export default function LandingPage() {
 
   return (
     <div className="relative min-h-dvh flex flex-col bg-page text-zen-text font-sans antialiased selection:bg-primary-faint selection:text-ink overflow-x-hidden">
-      {/* Custom dynamic cursor with magnetic physics */}
-      <CustomCursor />
-
       {/* Floating Glassmorphic Header */}
       <CinematicNavbar />
 
@@ -168,18 +163,9 @@ export default function LandingPage() {
       </section>
 
       {/* ---------------------------------------------------------------- */}
-      {/* Interactive 90-Minute Crisis Simulator Lab */}
-      {/* ---------------------------------------------------------------- */}
-      <section className="relative py-16 sm:py-24 bg-surface-soft/40 border-y border-zen-border">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <SurplusSimulator />
-        </div>
-      </section>
-
-      {/* ---------------------------------------------------------------- */}
       {/* Core Protocol Capabilities (3D Depth Grid) */}
       {/* ---------------------------------------------------------------- */}
-      <section className="relative py-20 sm:py-28" aria-labelledby="engines-title">
+      <section className="relative py-20 sm:py-28 border-t border-zen-border bg-surface-soft/25" aria-labelledby="engines-title">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <motion.div
             initial={{ opacity: 0, y: reduceMotion ? 0 : 24 }}
@@ -253,29 +239,29 @@ export default function LandingPage() {
                 transition={{ duration: 0.55, delay: i * 0.07, ease: "easeOut" }}
                 className="h-full"
               >
-              <div
-                data-cursor="ENGINE"
-                className="group relative flex flex-col justify-between h-full rounded-3xl border border-zen-border bg-white p-7 shadow-subtle hover:-translate-y-1 hover:border-primary-soft hover:shadow-soft transition-all duration-300"
-              >
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary-faint text-primary border border-primary-soft/60 group-hover:scale-105 transition-transform">
-                      <eng.icon className="h-6 w-6" />
-                    </span>
-                    <span className="font-mono text-xs font-bold text-zen-muted bg-surface-soft px-2.5 py-1 rounded-full">
-                      {eng.badge}
-                    </span>
+                <Link
+                  href="/how-it-works"
+                  className="group relative flex flex-col justify-between h-full rounded-3xl border border-zen-border bg-white p-7 shadow-subtle hover:-translate-y-1 hover:border-primary-soft hover:shadow-soft transition-all duration-300"
+                >
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary-faint text-primary border border-primary-soft/60 group-hover:scale-105 transition-transform">
+                        <eng.icon className="h-6 w-6" />
+                      </span>
+                      <span className="font-mono text-xs font-bold text-zen-muted bg-surface-soft px-2.5 py-1 rounded-full">
+                        {eng.badge}
+                      </span>
+                    </div>
+
+                    <h3 className="mt-5 text-xl font-serif font-bold text-ink">{eng.title}</h3>
+                    <p className="mt-2.5 text-sm text-zen-muted leading-relaxed">{eng.desc}</p>
                   </div>
 
-                  <h3 className="mt-5 text-xl font-serif font-bold text-ink">{eng.title}</h3>
-                  <p className="mt-2.5 text-sm text-zen-muted leading-relaxed">{eng.desc}</p>
-                </div>
-
-                <div className="mt-6 pt-4 border-t border-zen-border/70 flex items-center justify-between text-xs font-mono text-primary font-bold">
-                  <span>SUBSYSTEM {eng.index}</span>
-                  <span className="group-hover:translate-x-1 transition-transform">→</span>
-                </div>
-              </div>
+                  <div className="mt-6 pt-4 border-t border-zen-border/70 flex items-center justify-between text-xs font-mono text-primary font-bold">
+                    <span>SUBSYSTEM {eng.index} · EXPLORE</span>
+                    <span className="group-hover:translate-x-1 transition-transform">→</span>
+                  </div>
+                </Link>
               </motion.div>
             ))}
           </div>

@@ -33,6 +33,7 @@ type Analytics = {
   activeListings: number;
   mealsAvailable: number;
   mealsClaimed: number;
+  mealsRecovered: number;
   successfulCollections: number;
   expiredQuantity: number;
   cancelledClaims: number;
@@ -139,7 +140,7 @@ export default function ProviderAnalyticsPage() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <MetricCard
           label="Meals recovered"
-          value={data.mealsClaimed - data.expiredQuantity > 0 ? data.mealsClaimed : data.successfulCollections}
+          value={data.mealsRecovered ?? 0}
           icon={PackageCheck}
           tone="success"
           hint="North-star metric"

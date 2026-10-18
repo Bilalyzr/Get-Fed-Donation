@@ -3,6 +3,7 @@ import CredentialsProvider from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { audit, AUDIT_ACTIONS } from "@/lib/audit";
+import { rateLimit } from "@/lib/api";
 
 // ---------------------------------------------------------------------------
 // Auth.js (NextAuth v4) credentials provider + bcrypt (PRD §7/§45).
@@ -29,8 +30,14 @@ export const authOptions: NextAuthOptions = {
       async authorize(credentials) {
         if (!credentials?.email || !credentials.password) return null;
 
+        const normalizedEmail = credentials.email.toLowerCase().trim();
+        const rl = rateLimit(`login:${normalizedEmail}`, 15, 60_000);
+        if (!rl.allowed) {
+          throw new Error("Too many sign-in attempts. Please wait a minute and try again.");
+        }
+
         const user = await prisma.user.findUnique({
-          where: { email: credentials.email.toLowerCase().trim() },
+          where: { email: normalizedEmail },
         });
         if (!user) return null;
 
@@ -61,7 +68,7 @@ export const authOptions: NextAuthOptions = {
     }),
   ],
   callbacks: {
-    async jwt({ token, user, trigger, session }) {
+    async jwt({ token, user, trigger }) {
       if (user) {
         token.id = (user as { id: string }).id;
         token.role = (user as { role: string }).role;
@@ -69,9 +76,17 @@ export const authOptions: NextAuthOptions = {
           user as { verificationStatus: string }
         ).verificationStatus;
       }
-      // Refresh verification status on demand (e.g. after admin verification).
-      if (trigger === "update" && session?.verificationStatus) {
-        token.verificationStatus = session.verificationStatus;
+      // Never trust client-supplied session.verificationStatus; always re-read
+      // authoritative role and verificationStatus from the database on update.
+      if (trigger === "update" && token.id) {
+        const fresh = await prisma.user.findUnique({
+          where: { id: token.id as string },
+          select: { role: true, verificationStatus: true },
+        });
+        if (fresh) {
+          token.role = fresh.role;
+          token.verificationStatus = fresh.verificationStatus;
+        }
       }
       return token;
     },

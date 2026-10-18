@@ -19,6 +19,7 @@ export type FoodCardData = {
   pickupAddress: string;
   latitude?: number;
   longitude?: number;
+  allergenNotes?: string | null;
   providerOrganisation: string;
   distanceKm: number | null;
   status: string;
@@ -43,9 +44,15 @@ export function FoodCard({
   onClaim?: (food: FoodCardData) => void;
   claimDisabled?: boolean;
 }) {
-  const directionsUrl = `https://www.openstreetmap.org/directions?to=${encodeURIComponent(
-    food.pickupAddress
-  )}`;
+  const directionsUrl =
+    food.latitude != null && food.longitude != null
+      ? `https://www.openstreetmap.org/directions?to=${food.latitude}%2C${food.longitude}#map=15/${food.latitude}/${food.longitude}`
+      : `https://www.openstreetmap.org/directions?to=${encodeURIComponent(food.pickupAddress)}`;
+
+  const availablePct =
+    food.totalQuantity > 0
+      ? Math.max(0, Math.min(100, Math.round((food.availableQuantity / food.totalQuantity) * 100)))
+      : 0;
 
   return (
     <TiltedCard maxTilt={5} className="h-full rounded-2xl">
@@ -64,21 +71,40 @@ export function FoodCard({
         </div>
 
         <div className="flex-1 space-y-2.5 p-4 text-sm text-zen-text">
-          <p className="flex items-center gap-2 font-bold text-ink">
-            <Utensils className="h-4 w-4 shrink-0 text-primary" aria-hidden />
-            <span className="font-mono text-primary">{food.availableQuantity}</span> of {food.totalQuantity}{" "}
-            {food.unit.toLowerCase()} available
-          </p>
+          <div>
+            <div className="flex items-center justify-between gap-2 font-bold text-ink">
+              <span className="flex items-center gap-2">
+                <Utensils className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+                <span>
+                  <span className="font-mono text-primary">{food.availableQuantity}</span> of {food.totalQuantity}{" "}
+                  {food.unit.toLowerCase()}
+                </span>
+              </span>
+              <span className="text-[11px] font-mono text-zen-muted">{availablePct}% left</span>
+            </div>
+            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-surface-soft/70">
+              <div
+                className="h-full rounded-full bg-primary transition-all duration-500"
+                style={{ width: `${availablePct}%` }}
+              />
+            </div>
+          </div>
+
           <p className="flex items-center gap-2 text-xs text-zen-muted">
             <Clock3 className="h-3.5 w-3.5 shrink-0 text-zen-faint" aria-hidden />
             Prepared {new Date(food.preparedAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}
           </p>
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zen-muted">
-            <span className="inline-flex items-center gap-1.5">
+            <span className="inline-flex items-center gap-1.5 truncate">
               <MapPin className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
               {food.distanceKm != null ? `${food.distanceKm} km away` : food.pickupAddress}
             </span>
           </p>
+          {food.allergenNotes && (
+            <p className="truncate rounded-lg border border-zen-border bg-page/50 px-2.5 py-1 text-[11px] font-mono text-zen-muted">
+              Dietary: {food.allergenNotes}
+            </p>
+          )}
           <div className="pt-1 flex items-center justify-between text-xs">
             <CountdownTimer deadline={food.pickupDeadline} expiredLabel="Pickup window closed" />
             <span className="text-[11px] font-mono text-zen-faint">

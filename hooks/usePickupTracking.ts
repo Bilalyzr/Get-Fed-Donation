@@ -88,6 +88,8 @@ export function usePickupTracking(claimId: string | null) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const sharingRef = useRef(false);
+
   const start = useCallback(async () => {
     if (!claimId) return false;
     if (typeof navigator === "undefined" || !navigator.geolocation) {
@@ -99,23 +101,17 @@ export function usePickupTracking(claimId: string | null) {
     const startRes = await fetch(`/api/claims/${claimId}/tracking/start`, { method: "POST" });
     if (!startRes.ok) return false;
 
-    navigator.geolocation.getCurrentPosition(
-      () => setState((s) => ({ ...s, permission: "granted" })),
-      (err) =>
-        setState((s) => ({
-          ...s,
-          permission: err.code === err.PERMISSION_DENIED ? "denied" : "unavailable",
-        })),
-      { enableHighAccuracy: true, timeout: 10_000 }
-    );
-
     watcherRef.current = navigator.geolocation.watchPosition(
       (pos) => {
         latestFixRef.current = pos;
         setState((s) => (s.permission === "granted" ? s : { ...s, permission: "granted" }));
+        if (Date.now() - lastSentAtRef.current >= SUBMIT_INTERVAL_MS) {
+          void submitFix(pos);
+        }
       },
       (err) => {
         if (err.code === err.PERMISSION_DENIED) {
+          sharingRef.current = false;
           setState((s) => ({ ...s, permission: "denied", sharing: false }));
           stopWatching();
         } else {
@@ -135,11 +131,13 @@ export function usePickupTracking(claimId: string | null) {
       void submitFix(fix);
     }, 1500);
 
+    sharingRef.current = true;
     setState((s) => ({ ...s, sharing: true, lastError: null }));
     return true;
   }, [claimId, submitFix, stopWatching]);
 
   const stop = useCallback(async () => {
+    sharingRef.current = false;
     stopWatching();
     latestFixRef.current = null;
     if (claimRef.current) {
@@ -156,6 +154,13 @@ export function usePickupTracking(claimId: string | null) {
         navigator.geolocation.clearWatch(watcherRef.current);
       }
       if (timerRef.current) clearInterval(timerRef.current);
+      if (sharingRef.current && claimRef.current) {
+        sharingRef.current = false;
+        void fetch(`/api/claims/${claimRef.current}/tracking/stop`, {
+          method: "POST",
+          keepalive: true,
+        }).catch(() => undefined);
+      }
     };
   }, []);
 

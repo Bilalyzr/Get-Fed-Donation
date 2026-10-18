@@ -66,7 +66,9 @@ export default function ProviderDashboardPage() {
 
   useEffect(() => {
     load();
-    const interval = setInterval(() => load(), 15_000);
+    const interval = setInterval(() => {
+      if (!document.hidden) load();
+    }, 15_000);
     return () => clearInterval(interval);
   }, [load]);
 

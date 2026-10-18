@@ -10,7 +10,12 @@ export default withAuth(
   function middleware(req) {
     const token = req.nextauth.token;
     const role = token?.role as string | undefined;
+    const verificationStatus = token?.verificationStatus as string | undefined;
     const path = req.nextUrl.pathname;
+
+    if (verificationStatus === "SUSPENDED" && path !== "/login") {
+      return NextResponse.redirect(new URL("/login", req.url));
+    }
 
     const home =
       role === "PROVIDER"
@@ -20,7 +25,7 @@ export default withAuth(
         : "/recipient/dashboard";
 
     // If authenticated and visiting login or register, redirect to dashboard
-    if (token && (path === "/login" || path === "/register")) {
+    if (token && verificationStatus !== "SUSPENDED" && (path === "/login" || path === "/register")) {
       return NextResponse.redirect(new URL(home, req.url));
     }
 
@@ -43,7 +48,7 @@ export default withAuth(
         if (path === "/login" || path === "/register") {
           return true;
         }
-        return !!token;
+        return !!token && token.verificationStatus !== "SUSPENDED";
       },
     },
   }
@@ -54,6 +59,7 @@ export const config = {
     "/provider/:path*",
     "/recipient/:path*",
     "/admin/:path*",
+    "/profile",
     "/profile/:path*",
     "/login",
     "/register",

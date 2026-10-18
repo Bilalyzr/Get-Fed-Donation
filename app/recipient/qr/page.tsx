@@ -41,9 +41,13 @@ function QrPageInner() {
       const res = await fetch("/api/claims/me?status=active");
       const json = await res.json();
       if (json.success) {
-        setClaims(json.data);
-        if (!preselect && json.data.length > 0) {
-          setSelected(json.data[0].id);
+        const list: ClaimOption[] = json.data;
+        setClaims(list);
+        const nonExpired = list.filter((c) => !c.listing.expired);
+        if (!preselect && nonExpired.length > 0) {
+          setSelected(nonExpired[0].id);
+        } else if (preselect && nonExpired.length > 0 && !nonExpired.some((c) => c.id === preselect)) {
+          setSelected(nonExpired[0].id);
         }
       }
     } catch {
@@ -84,8 +88,15 @@ function QrPageInner() {
     if (!selected) return;
     const res = await fetch(`/api/claims/${selected}/pickup`, { method: "POST" });
     const json = await res.json();
-    if (json.success) toast("success", json.data.message);
-    else toast("error", json.message ?? "Failed.");
+    if (json.success) {
+      toast("success", json.data.message);
+      setQr((prev) => (prev ? { ...prev, status: "PICKUP_IN_PROGRESS" } : prev));
+      setClaims((prev) =>
+        prev ? prev.map((c) => (c.id === selected ? { ...c, status: "PICKUP_IN_PROGRESS" } : c)) : prev
+      );
+    } else {
+      toast("error", json.message ?? "Failed.");
+    }
   }
 
   const activeClaims = (claims ?? []).filter((c) => !c.listing.expired);
@@ -212,6 +223,14 @@ function QrPageInner() {
                   <span>Kitchen notified · Proceed to service dock</span>
                 </div>
               )}
+
+              <Link
+                href={`/recipient/tracking/${qr.claimId}`}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-zen-border bg-page px-4 py-2.5 text-xs font-semibold text-ink hover:bg-surface-soft transition-all"
+              >
+                <MapPin className="h-4 w-4 text-primary" />
+                <span>Open Live GPS Pickup Tracker</span>
+              </Link>
             </div>
           ) : null}
         </>

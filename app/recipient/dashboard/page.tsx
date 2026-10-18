@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import {
   ShoppingBasket,
@@ -51,6 +52,7 @@ type Dashboard = {
 
 export default function RecipientDashboardPage() {
   const { data: session } = useSession();
+  const router = useRouter();
   const { toast } = useToast();
   const [data, setData] = useState<Dashboard | null>(null);
   const [nearby, setNearby] = useState<FoodCardData[]>([]);
@@ -76,7 +78,9 @@ export default function RecipientDashboardPage() {
 
   useEffect(() => {
     load();
-    const interval = setInterval(load, 15_000);
+    const interval = setInterval(() => {
+      if (!document.hidden) load();
+    }, 15_000);
     return () => clearInterval(interval);
   }, [load]);
 
@@ -188,18 +192,16 @@ export default function RecipientDashboardPage() {
                   <span className="truncate">{claim.pickupAddress}</span>
                 </p>
 
-                <div className="mt-4 pt-3 border-t border-zen-border flex items-center justify-between gap-2">
+                <div className="mt-4 pt-3 border-t border-zen-border flex flex-wrap items-center justify-between gap-2">
                   <CountdownTimer deadline={claim.pickupDeadline} />
-                  <div className="flex items-center gap-2">
-                    <a
-                      href={`https://www.openstreetmap.org/directions?to=${claim.latitude},${claim.longitude}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Link
+                      href={`/recipient/tracking/${claim.id}`}
                       className="inline-flex items-center gap-1 rounded-lg border border-zen-border bg-page px-2.5 py-1.5 text-xs font-semibold text-zen-text hover:bg-surface-soft transition-all"
                     >
                       <Navigation className="h-3 w-3 text-primary" />
-                      <span>Map</span>
-                    </a>
+                      <span>Live Track</span>
+                    </Link>
                     <Link
                       href={`/recipient/qr?claim=${claim.id}`}
                       className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-white shadow-subtle hover:bg-primary-hover active:scale-95 transition-all"
@@ -294,7 +296,7 @@ export default function RecipientDashboardPage() {
           onClaimed={(claimId) => {
             setClaiming(null);
             load();
-            window.location.href = `/recipient/qr?claim=${claimId}`;
+            router.push(`/recipient/qr?claim=${claimId}`);
           }}
         />
       )}

@@ -119,6 +119,22 @@ export function calculateReliability(stats: ReliabilityStats): number {
 
 // ------------------------------ Main scoring ---------------------------------
 
+function isWithinAvailabilityWindow(
+  now: Date,
+  availableFrom?: string | null,
+  availableUntil?: string | null
+): boolean {
+  if (!availableFrom && !availableUntil) return true;
+  const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  const from = availableFrom || "00:00";
+  const until = availableUntil || "23:59";
+  if (from <= until) {
+    return hhmm >= from && hhmm <= until;
+  }
+  // Overnight window (e.g. 22:00 to 06:00)
+  return hhmm >= from || hhmm <= until;
+}
+
 export function scoreCandidate(
   recipient: User & { preference: RecipientPreference | null },
   listing: ListingForMatching,
@@ -160,6 +176,16 @@ export function scoreCandidate(
   } else if (!isTimeFeasible(now, etaMinutes, listing.pickupDeadline)) {
     eligible = false;
     reason = "Cannot arrive before pickup deadline";
+  } else if (
+    recipient.preference &&
+    !isWithinAvailabilityWindow(
+      now,
+      recipient.preference.availableFrom,
+      recipient.preference.availableUntil
+    )
+  ) {
+    eligible = false;
+    reason = "Outside recipient operating hours";
   }
 
   return {

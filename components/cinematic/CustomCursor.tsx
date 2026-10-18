@@ -19,6 +19,10 @@ export function CustomCursor() {
   const dotSpringX = useSpring(mouseX, { damping: 45, stiffness: 900 });
   const dotSpringY = useSpring(mouseY, { damping: 45, stiffness: 900 });
 
+  const visibleRef = React.useRef(false);
+  const textRef = React.useRef("");
+  const hoverRef = React.useRef(false);
+
   useEffect(() => {
     // Only enable on fine pointer devices (desktop mouse/trackpad) and when reduced motion is not preferred
     const hasFinePointer = window.matchMedia("(pointer: fine)").matches;
@@ -31,31 +35,45 @@ export function CustomCursor() {
     const handleMouseMove = (e: MouseEvent) => {
       mouseX.set(e.clientX);
       mouseY.set(e.clientY);
-      if (!isVisible) setIsVisible(true);
+      if (!visibleRef.current) {
+        visibleRef.current = true;
+        setIsVisible(true);
+      }
 
       // Check context element
       const target = e.target as HTMLElement | null;
-      if (!target) return;
+      if (!target || typeof target.closest !== "function") return;
+
+      let nextText = "";
+      let nextHover = false;
 
       const cursorTarget = target.closest("[data-cursor]") as HTMLElement | null;
       if (cursorTarget) {
-        setCursorText(cursorTarget.getAttribute("data-cursor") || "");
-        setIsHovered(true);
+        nextText = cursorTarget.getAttribute("data-cursor") || "";
+        nextHover = true;
       } else {
         const interactive = target.closest("a, button, input, [role='button'], select, textarea");
         if (interactive) {
-          setCursorText("");
-          setIsHovered(true);
-        } else {
-          setCursorText("");
-          setIsHovered(false);
+          nextHover = true;
         }
+      }
+
+      if (textRef.current !== nextText) {
+        textRef.current = nextText;
+        setCursorText(nextText);
+      }
+      if (hoverRef.current !== nextHover) {
+        hoverRef.current = nextHover;
+        setIsHovered(nextHover);
       }
     };
 
     const handleMouseDown = () => setIsClicking(true);
     const handleMouseUp = () => setIsClicking(false);
-    const handleMouseLeave = () => setIsVisible(false);
+    const handleMouseLeave = () => {
+      visibleRef.current = false;
+      setIsVisible(false);
+    };
 
     window.addEventListener("mousemove", handleMouseMove, { passive: true });
     window.addEventListener("mousedown", handleMouseDown);
@@ -68,7 +86,7 @@ export function CustomCursor() {
       window.removeEventListener("mouseup", handleMouseUp);
       document.removeEventListener("mouseleave", handleMouseLeave);
     };
-  }, [mouseX, mouseY, isVisible]);
+  }, [mouseX, mouseY]);
 
   if (!isVisible) return null;
 

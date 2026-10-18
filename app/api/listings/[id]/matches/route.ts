@@ -1,5 +1,5 @@
 import { requireRole } from "@/lib/session";
-import { ok, withApi } from "@/lib/api";
+import { ok, fail, ERROR_CODES, withApi } from "@/lib/api";
 import { getListing } from "@/services/listing.service";
 import { computeMatchesForListing } from "@/services/matching.service";
 
@@ -10,9 +10,9 @@ export const dynamic = "force-dynamic";
 export const GET = withApi<{ params: { id: string } }>(async (_req, { params }) => {
   const user = await requireRole("PROVIDER", "ADMIN");
   const listing = await getListing(params.id);
-  if (!listing) return ok([], 404);
+  if (!listing) return fail(ERROR_CODES.NOT_FOUND, "Listing not found.", 404);
   if (user.role === "PROVIDER" && listing.providerId !== user.id) {
-    return ok({ error: "FORBIDDEN" }, 403);
+    return fail(ERROR_CODES.FORBIDDEN, "You can only view matches for your own listings.", 403);
   }
 
   const matches = await computeMatchesForListing(listing);

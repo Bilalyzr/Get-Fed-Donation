@@ -27,15 +27,22 @@ export async function computeMatchesForListing(
     subscores: MatchCandidate["subscores"];
   }>
 > {
+  // Pre-filter to ~25km bounding box in SQL since scoreCandidate disqualifies >25km.
+  const latDelta = 0.28; // ~31 km
+  const cosLat = Math.max(0.1, Math.cos((listing.latitude * Math.PI) / 180));
+  const lngDelta = Math.min(180, 0.28 / cosLat);
+
   const recipients = await prisma.user.findMany({
     where: {
       role: "RECIPIENT",
       verificationStatus: "VERIFIED",
-      latitude: { not: null },
-      longitude: { not: null },
+      latitude: { gte: listing.latitude - latDelta, lte: listing.latitude + latDelta },
+      longitude: { gte: listing.longitude - lngDelta, lte: listing.longitude + lngDelta },
     },
     include: { preference: true },
   });
+
+  if (recipients.length === 0) return [];
 
   const now = new Date();
   const history = await prisma.claim.groupBy({

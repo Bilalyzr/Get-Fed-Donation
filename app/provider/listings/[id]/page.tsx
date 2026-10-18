@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { Ban, MapPin, Clock3, Utensils, RefreshCw, Navigation, UserX, ArrowLeft } from "lucide-react";
+import { Ban, MapPin, Clock3, Utensils, RefreshCw, Navigation, UserX, ArrowLeft, QrCode } from "lucide-react";
 import { StatusBadge } from "@/components/StatusBadge";
 import { CountdownTimer } from "@/components/CountdownTimer";
 import { MapViewDynamic } from "@/components/MapView";
@@ -41,27 +41,22 @@ export default function ProviderListingDetailPage() {
 
   const load = useCallback(async () => {
     try {
-      const [listingRes, claimsRes] = await Promise.all([
+      const [listingRes, claimsRes, matchRes] = await Promise.all([
         fetch(`/api/listings/${params.id}`),
         fetch(`/api/provider/listings/${params.id}/claims`),
+        fetch(`/api/listings/${params.id}/matches`),
       ]);
-      const listingJson = await listingRes.json();
-      const claimsJson = await claimsRes.json();
-
-      let matches: MatchRow[] = [];
-      if (listingJson.success) {
-        const matchRes = await fetch(`/api/listings/${params.id}/matches`);
-        const matchJson = await matchRes.json();
-        if (matchJson.success && Array.isArray(matchJson.data)) {
-          matches = matchJson.data;
-        }
-      }
+      const [listingJson, claimsJson, matchJson] = await Promise.all([
+        listingRes.json(),
+        claimsRes.json(),
+        matchRes.json().catch(() => ({ success: false, data: [] })),
+      ]);
 
       if (listingJson.success) {
         setData({
           listing: listingJson.data.listing,
           claims: claimsJson.success ? claimsJson.data : [],
-          matches,
+          matches: matchJson.success && Array.isArray(matchJson.data) ? matchJson.data : [],
         });
       } else {
         toast("error", "Listing not found.");
@@ -385,17 +380,35 @@ export default function ProviderListingDetailPage() {
                     })}
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <StatusBadge status={claim.status} />
                   {["RESERVED", "PICKUP_IN_PROGRESS"].includes(claim.status) && (
-                    <button
-                      onClick={() => markNoShow(claim.id)}
-                      disabled={busy}
-                      className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition-all disabled:opacity-50"
-                      title="Mark recipient as no-show"
-                    >
-                      <UserX className="h-3.5 w-3.5" />
-                    </button>
+                    <>
+                      <Link
+                        href={`/provider/tracking/${claim.id}`}
+                        className="inline-flex items-center gap-1 rounded-lg border border-zen-border bg-page px-2.5 py-1 text-xs font-semibold text-ink hover:bg-surface-soft transition-all"
+                        title="Live track recipient pickup"
+                      >
+                        <Navigation className="h-3.5 w-3.5 text-primary" />
+                        <span>Track</span>
+                      </Link>
+                      <Link
+                        href="/provider/scanner"
+                        className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-xs font-semibold text-white hover:bg-primary-hover transition-all"
+                        title="Scan QR code"
+                      >
+                        <QrCode className="h-3.5 w-3.5" />
+                        <span>Scan QR</span>
+                      </Link>
+                      <button
+                        onClick={() => markNoShow(claim.id)}
+                        disabled={busy}
+                        className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition-all disabled:opacity-50"
+                        title="Mark recipient as no-show"
+                      >
+                        <UserX className="h-3.5 w-3.5" />
+                      </button>
+                    </>
                   )}
                 </div>
               </div>

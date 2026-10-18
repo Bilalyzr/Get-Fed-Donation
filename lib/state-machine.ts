@@ -36,7 +36,9 @@ const LISTING_TRANSITIONS: Record<ListingStatus, ListingStatus[]> = {
     "COLLECTED",
     "PARTIALLY_RESERVED", // some claims cancelled/no-show during pickup
     "FULLY_RESERVED",
+    "AVAILABLE", // all claims cancelled/no-show before deadline
     "EXPIRED",
+    "CANCELLED",
   ],
   COLLECTED: [],
   EXPIRED: [],
@@ -79,10 +81,10 @@ export function deriveListingStatus(
 /**
  * REQUESTED → RESERVED → PICKUP_IN_PROGRESS → COLLECTED
  * RESERVED → CANCELLED | NO_SHOW | EXPIRED
- * PICKUP_IN_PROGRESS → CANCELLED | NO_SHOW
+ * PICKUP_IN_PROGRESS → CANCELLED | NO_SHOW | EXPIRED
  */
 const CLAIM_TRANSITIONS: Record<ClaimStatus, ClaimStatus[]> = {
-  REQUESTED: ["RESERVED", "CANCELLED"],
+  REQUESTED: ["RESERVED", "CANCELLED", "EXPIRED"],
   RESERVED: [
     "PICKUP_IN_PROGRESS",
     "COLLECTED",
@@ -90,7 +92,7 @@ const CLAIM_TRANSITIONS: Record<ClaimStatus, ClaimStatus[]> = {
     "NO_SHOW",
     "EXPIRED",
   ],
-  PICKUP_IN_PROGRESS: ["COLLECTED", "CANCELLED", "NO_SHOW"],
+  PICKUP_IN_PROGRESS: ["COLLECTED", "CANCELLED", "NO_SHOW", "EXPIRED"],
   COLLECTED: [],
   CANCELLED: [],
   NO_SHOW: [],

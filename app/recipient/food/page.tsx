@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { Crosshair, Filter, Loader2, RefreshCw, SearchX } from "lucide-react";
 import { FoodCard, type FoodCardData } from "@/components/FoodCard";
@@ -20,6 +21,7 @@ type Filters = {
 
 export default function DiscoverFoodPage() {
   const { data: session } = useSession();
+  const router = useRouter();
   const { toast } = useToast();
   const [coords, setCoords] = useState<{ latitude: number; longitude: number } | null>(null);
   const [locating, setLocating] = useState(false);
@@ -101,7 +103,9 @@ export default function DiscoverFoodPage() {
 
   useEffect(() => {
     load();
-    const interval = setInterval(() => load(), 20_000);
+    const interval = setInterval(() => {
+      if (!document.hidden) load();
+    }, 20_000);
     return () => clearInterval(interval);
   }, [load]);
 
@@ -325,7 +329,7 @@ export default function DiscoverFoodPage() {
           onClaimed={(claimId) => {
             setClaiming(null);
             load();
-            window.location.href = `/recipient/qr?claim=${claimId}`;
+            router.push(`/recipient/qr?claim=${claimId}`);
           }}
         />
       )}

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { ShieldCheck, KeyRound, Loader2, Building2, Mail, Phone, CalendarDays, ListOrdered, ClipboardList, Lock, CheckCircle2 } from "lucide-react";
+import { ShieldCheck, KeyRound, Loader2, Building2, Mail, Phone, CalendarDays, ListOrdered, ClipboardList, Lock, CheckCircle2, Eye, EyeOff } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { StatusBadge } from "@/components/StatusBadge";
 import { useToast } from "@/components/Toast";
@@ -29,6 +29,7 @@ export default function AccountProfilePage() {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPasswords, setShowPasswords] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -221,14 +222,24 @@ export default function AccountProfilePage() {
 
         {/* Change Password Card */}
         <form onSubmit={changePassword} className="rounded-3xl border border-zen-border bg-white p-6 sm:p-8 shadow-subtle space-y-5" noValidate>
-          <div className="border-b border-zen-border pb-3">
-            <h2 className="flex items-center gap-2 font-serif text-lg font-bold text-ink">
-              <KeyRound className="h-4 w-4 text-primary" aria-hidden />
-              <span>Change Security Password</span>
-            </h2>
-            <p className="mt-1 text-xs text-zen-muted font-sans">
-              Passwords are salted and cryptographically hashed with bcrypt. Your current password must be authenticated before modifications are committed.
-            </p>
+          <div className="flex items-start justify-between gap-3 border-b border-zen-border pb-3">
+            <div>
+              <h2 className="flex items-center gap-2 font-serif text-lg font-bold text-ink">
+                <KeyRound className="h-4 w-4 text-primary" aria-hidden />
+                <span>Change Security Password</span>
+              </h2>
+              <p className="mt-1 text-xs text-zen-muted font-sans">
+                Passwords are salted and cryptographically hashed with bcrypt. Your current password must be authenticated before modifications are committed.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowPasswords((s) => !s)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zen-border bg-page px-2.5 py-1.5 text-xs font-semibold text-ink hover:bg-surface-soft transition-all shrink-0"
+            >
+              {showPasswords ? <EyeOff className="h-3.5 w-3.5 text-primary" /> : <Eye className="h-3.5 w-3.5 text-primary" />}
+              <span>{showPasswords ? "Hide" : "Show"}</span>
+            </button>
           </div>
 
           <div className="space-y-4">
@@ -238,7 +249,7 @@ export default function AccountProfilePage() {
               </label>
               <input
                 id="currentPassword"
-                type="password"
+                type={showPasswords ? "text" : "password"}
                 autoComplete="current-password"
                 className="w-full rounded-xl border border-zen-border bg-page/30 px-3.5 py-2.5 text-xs font-mono text-zen-text focus:border-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-primary transition-all"
                 value={currentPassword}
@@ -255,7 +266,7 @@ export default function AccountProfilePage() {
                 </label>
                 <input
                   id="newPassword"
-                  type="password"
+                  type={showPasswords ? "text" : "password"}
                   autoComplete="new-password"
                   className="w-full rounded-xl border border-zen-border bg-page/30 px-3.5 py-2.5 text-xs font-mono text-zen-text focus:border-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-primary transition-all"
                   minLength={8}
@@ -272,7 +283,7 @@ export default function AccountProfilePage() {
                 </label>
                 <input
                   id="confirmPassword"
-                  type="password"
+                  type={showPasswords ? "text" : "password"}
                   autoComplete="new-password"
                   className="w-full rounded-xl border border-zen-border bg-page/30 px-3.5 py-2.5 text-xs font-mono text-zen-text focus:border-primary focus:bg-white focus:outline-none focus:ring-1 focus:ring-primary transition-all"
                   minLength={8}

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
+import { StateTransitionError } from "@/lib/state-machine";
 
 // ---------------------------------------------------------------------------
 // Standardized error codes (PRD §84)
@@ -70,6 +71,9 @@ export function withApi<Ctx = unknown>(handler: Handler<Ctx>): Handler<Ctx> {
       if (error instanceof AppError) {
         return fail(error.code, error.message, error.status);
       }
+      if (error instanceof StateTransitionError) {
+        return fail(ERROR_CODES.INVALID_STATE, error.message, 409);
+      }
       if (error instanceof ZodError) {
         const first = error.errors[0];
         return fail(
@@ -78,6 +82,13 @@ export function withApi<Ctx = unknown>(handler: Handler<Ctx>): Handler<Ctx> {
             ? `${first.path.join(".") || "input"}: ${first.message}`
             : "Invalid request data.",
           422
+        );
+      }
+      if (error instanceof SyntaxError) {
+        return fail(
+          ERROR_CODES.VALIDATION_ERROR,
+          "Malformed JSON request body.",
+          400
         );
       }
       // Never leak raw internal errors to clients.
@@ -92,12 +103,24 @@ export function withApi<Ctx = unknown>(handler: Handler<Ctx>): Handler<Ctx> {
 }
 
 // ---------------------------------------------------------------------------
-// Simple in-memory rate limiter (per-IP, fixed window).
-// Best-effort for an MVP single-instance deployment.
+// Bounded in-memory rate limiter (per-IP / per-key, fixed window).
+// Caps bucket count to prevent memory exhaustion via spoofed headers.
 // ---------------------------------------------------------------------------
 
 type Bucket = { count: number; resetAt: number };
+const MAX_BUCKETS = 10_000;
 const buckets = new Map<string, Bucket>();
+
+function pruneBuckets(now: number): void {
+  if (buckets.size < MAX_BUCKETS) return;
+  buckets.forEach((v, k) => {
+    if (v.resetAt <= now) buckets.delete(k);
+  });
+  if (buckets.size >= MAX_BUCKETS) {
+    const oldestKey = buckets.keys().next().value;
+    if (oldestKey !== undefined) buckets.delete(oldestKey);
+  }
+}
 
 export function rateLimit(
   key: string,
@@ -107,6 +130,7 @@ export function rateLimit(
   const now = Date.now();
   const bucket = buckets.get(key);
   if (!bucket || bucket.resetAt <= now) {
+    pruneBuckets(now);
     buckets.set(key, { count: 1, resetAt: now + windowMs });
     return { allowed: true, remaining: limit - 1 };
   }
@@ -120,5 +144,5 @@ export function clientKey(req: Request, scope: string): string {
     req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
     req.headers.get("x-real-ip") ||
     "local";
-  return `${scope}:${ip}`;
+  return `${scope}:${ip.slice(0, 128)}`;
 }

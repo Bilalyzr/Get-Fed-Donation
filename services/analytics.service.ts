@@ -15,6 +15,7 @@ export type ProviderAnalytics = {
   activeListings: number;
   mealsAvailable: number;
   mealsClaimed: number;
+  mealsRecovered: number;
   successfulCollections: number;
   expiredQuantity: number;
   cancelledClaims: number;
@@ -25,47 +26,53 @@ export type ProviderAnalytics = {
 };
 
 export async function getProviderAnalytics(providerId: string): Promise<ProviderAnalytics> {
+  const fourteenDaysAgo = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000);
+
   const [
-    listings,
+    totalListings,
+    listingsWithClaims,
     activeListings,
-    collectedClaims,
-    expiredListings,
-    cancelledClaims,
+    mealsAvailableAgg,
+    claimGroups,
+    expiredTotalAgg,
+    collectedOnExpiredAgg,
     recentCollected,
     categoryAgg,
   ] = await Promise.all([
-    prisma.foodListing.findMany({
-      where: { providerId },
-      select: {
-        id: true,
-        totalQuantity: true,
-        availableQuantity: true,
-        status: true,
-        category: true,
-        createdAt: true,
-        claims: { select: { id: true } },
-      },
-    }),
+    prisma.foodListing.count({ where: { providerId } }),
+    prisma.foodListing.count({ where: { providerId, claims: { some: {} } } }),
     prisma.foodListing.count({
       where: {
         providerId,
         status: { in: ["AVAILABLE", "PARTIALLY_RESERVED", "FULLY_RESERVED", "PICKUP_IN_PROGRESS"] },
       },
     }),
-    prisma.claim.findMany({
-      where: { listing: { providerId }, status: "COLLECTED" },
-      select: { quantity: true, collectedAt: true },
+    prisma.foodListing.aggregate({
+      where: {
+        providerId,
+        status: { in: ["AVAILABLE", "PARTIALLY_RESERVED"] },
+      },
+      _sum: { availableQuantity: true },
     }),
-    prisma.foodListing.findMany({
+    prisma.claim.groupBy({
+      by: ["status"],
+      where: { listing: { providerId } },
+      _count: { _all: true },
+      _sum: { quantity: true },
+    }),
+    prisma.foodListing.aggregate({
       where: { providerId, status: "EXPIRED" },
-      select: { totalQuantity: true, availableQuantity: true },
+      _sum: { totalQuantity: true },
     }),
-    prisma.claim.count({ where: { listing: { providerId }, status: "CANCELLED" } }),
+    prisma.claim.aggregate({
+      where: { listing: { providerId, status: "EXPIRED" }, status: "COLLECTED" },
+      _sum: { quantity: true },
+    }),
     prisma.claim.findMany({
       where: {
         listing: { providerId },
         status: "COLLECTED",
-        collectedAt: { gte: new Date(Date.now() - 14 * 24 * 60 * 60 * 1000) },
+        collectedAt: { gte: fourteenDaysAgo },
       },
       select: { quantity: true, collectedAt: true },
     }),
@@ -76,12 +83,27 @@ export async function getProviderAnalytics(providerId: string): Promise<Provider
     }),
   ]);
 
-  const mealsRecovered = collectedClaims.reduce((sum, c) => sum + c.quantity, 0);
-  const mealsClaimedTotal = await prisma.claim.aggregate({
-    where: { listing: { providerId }, status: { in: ["RESERVED", "PICKUP_IN_PROGRESS", "COLLECTED"] } },
-    _sum: { quantity: true },
-  });
-  const listingsWithClaims = listings.filter((l) => l.claims.length > 0).length;
+  let successfulCollections = 0;
+  let mealsRecovered = 0;
+  let mealsClaimed = 0;
+  let cancelledClaims = 0;
+  let noShowOrExpiredClaims = 0;
+
+  for (const g of claimGroups) {
+    const count = g._count._all;
+    const qty = g._sum.quantity ?? 0;
+    if (g.status === "COLLECTED") {
+      successfulCollections += count;
+      mealsRecovered += qty;
+      mealsClaimed += qty;
+    } else if (g.status === "RESERVED" || g.status === "PICKUP_IN_PROGRESS") {
+      mealsClaimed += qty;
+    } else if (g.status === "CANCELLED") {
+      cancelledClaims += count;
+    } else if (g.status === "NO_SHOW" || g.status === "EXPIRED") {
+      noShowOrExpiredClaims += count;
+    }
+  }
 
   // 14-day recovery trend.
   const trendMap = new Map<string, number>();
@@ -96,36 +118,24 @@ export async function getProviderAnalytics(providerId: string): Promise<Provider
     }
   }
 
+  const expiredQuantity = Math.max(
+    0,
+    (expiredTotalAgg._sum.totalQuantity ?? 0) - (collectedOnExpiredAgg._sum.quantity ?? 0)
+  );
+
   return {
     activeListings,
-    mealsAvailable: activeListings
-      ? (
-          await prisma.foodListing.aggregate({
-            where: {
-              providerId,
-              status: { in: ["AVAILABLE", "PARTIALLY_RESERVED"] },
-            },
-            _sum: { availableQuantity: true },
-          })
-        )._sum.availableQuantity ?? 0
-      : 0,
-    mealsClaimed: mealsClaimedTotal._sum.quantity ?? 0,
-    successfulCollections: collectedClaims.length,
-    // Wasted quantity for an expired listing is whatever was never collected —
-    // for expired rows availableQuantity is zeroed by the expiry worker, so
-    // derive it as total minus collected claims.
-    expiredQuantity: await prisma.claim
-      .aggregate({
-        where: { listing: { providerId, status: "EXPIRED" }, status: "COLLECTED" },
-        _sum: { quantity: true },
-      })
-      .then((agg) =>
-        expiredListings.reduce((sum, l) => sum + l.totalQuantity, 0) -
-        (agg._sum.quantity ?? 0)
-      ),
+    mealsAvailable: mealsAvailableAgg._sum.availableQuantity ?? 0,
+    mealsClaimed,
+    mealsRecovered,
+    successfulCollections,
+    expiredQuantity,
     cancelledClaims,
-    collectionSuccessRate: safeRatio(collectedClaims.length, collectedClaims.length + cancelledClaims),
-    claimConversionRate: safeRatio(listingsWithClaims, listings.length),
+    collectionSuccessRate: safeRatio(
+      successfulCollections,
+      successfulCollections + cancelledClaims + noShowOrExpiredClaims
+    ),
+    claimConversionRate: safeRatio(listingsWithClaims, totalListings),
     mealsRecoveredTrend: Array.from(trendMap.entries()).map(([date, meals]) => ({
       date: date.slice(5),
       meals,
@@ -146,15 +156,13 @@ export type RecipientAnalytics = {
 };
 
 export async function getRecipientAnalytics(recipientId: string): Promise<RecipientAnalytics> {
-  const [active, collected, cancelled, recent] = await Promise.all([
-    prisma.claim.count({
-      where: { recipientId, status: { in: ["RESERVED", "PICKUP_IN_PROGRESS", "REQUESTED"] } },
+  const [claimGroups, recent] = await Promise.all([
+    prisma.claim.groupBy({
+      by: ["status"],
+      where: { recipientId },
+      _count: { _all: true },
+      _sum: { quantity: true },
     }),
-    prisma.claim.findMany({
-      where: { recipientId, status: "COLLECTED" },
-      select: { quantity: true, collectedAt: true },
-    }),
-    prisma.claim.count({ where: { recipientId, status: "CANCELLED" } }),
     prisma.claim.findMany({
       where: {
         recipientId,
@@ -165,9 +173,27 @@ export async function getRecipientAnalytics(recipientId: string): Promise<Recipi
     }),
   ]);
 
-  const reservedTotals = await prisma.claim.count({
-    where: { recipientId, status: { in: ["COLLECTED", "NO_SHOW", "EXPIRED"] } },
-  });
+  let active = 0;
+  let pastCollections = 0;
+  let mealsCollected = 0;
+  let cancelled = 0;
+  let reservedTotals = 0;
+
+  for (const g of claimGroups) {
+    const count = g._count._all;
+    const qty = g._sum.quantity ?? 0;
+    if (["RESERVED", "PICKUP_IN_PROGRESS", "REQUESTED"].includes(g.status)) {
+      active += count;
+    } else if (g.status === "COLLECTED") {
+      pastCollections += count;
+      mealsCollected += qty;
+      reservedTotals += count;
+    } else if (g.status === "CANCELLED") {
+      cancelled += count;
+    } else if (g.status === "NO_SHOW" || g.status === "EXPIRED") {
+      reservedTotals += count;
+    }
+  }
 
   const trendMap = new Map<string, number>();
   for (let i = 13; i >= 0; i -= 1) {
@@ -183,10 +209,10 @@ export async function getRecipientAnalytics(recipientId: string): Promise<Recipi
 
   return {
     activeClaims: active,
-    pastCollections: collected.length,
-    mealsCollected: collected.reduce((s, c) => s + c.quantity, 0),
+    pastCollections,
+    mealsCollected,
     cancelledClaims: cancelled,
-    reliabilityPercent: safeRatio(collected.length, collected.length + reservedTotals),
+    reliabilityPercent: safeRatio(pastCollections, reservedTotals),
     collectionHistory: Array.from(trendMap.entries()).map(([date, meals]) => ({
       date: date.slice(5),
       meals,
@@ -218,53 +244,99 @@ export type AdminAnalytics = {
 
 export async function getAdminAnalytics(): Promise<AdminAnalytics> {
   const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+  const fourteenDaysAgo = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000);
 
   const [
-    activeProviders,
-    verifiedRecipients,
-    pendingRecipients,
-    totalUsers,
-    activeListings,
-    expiredListings,
-    totalListings,
-    collectedClaims,
-    expiredQtyAgg,
+    userGroups,
+    statusAgg,
+    claimGroups,
+    expiredTotalQtyAgg,
+    collectedOnExpiredAgg,
     publishedQtyAgg,
-    cancelledClaims,
-    noShowClaims,
-    reservedClaims,
     listingsWithClaim,
     firstClaims,
     recentCollected,
-    statusAgg,
   ] = await Promise.all([
-    prisma.user.count({ where: { role: "PROVIDER" } }),
-    prisma.user.count({ where: { role: "RECIPIENT", verificationStatus: "VERIFIED" } }),
-    prisma.user.count({ where: { role: "RECIPIENT", verificationStatus: "PENDING" } }),
-    prisma.user.count(),
-    prisma.foodListing.count({
-      where: { status: { in: ["AVAILABLE", "PARTIALLY_RESERVED", "FULLY_RESERVED", "PICKUP_IN_PROGRESS"] } },
+    prisma.user.groupBy({
+      by: ["role", "verificationStatus"],
+      _count: { _all: true },
     }),
-    prisma.foodListing.count({ where: { status: "EXPIRED" } }),
-    prisma.foodListing.count(),
-    prisma.claim.findMany({ where: { status: "COLLECTED" }, select: { quantity: true, collectedAt: true } }),
-    prisma.foodListing.aggregate({ where: { status: "EXPIRED" }, _sum: { availableQuantity: true } }),
-    prisma.foodListing.aggregate({ where: { createdAt: { gte: thirtyDaysAgo } }, _sum: { totalQuantity: true } }),
-    prisma.claim.count({ where: { status: "CANCELLED" } }),
-    prisma.claim.count({ where: { status: "NO_SHOW" } }),
-    prisma.claim.count({ where: { status: { in: ["RESERVED", "PICKUP_IN_PROGRESS", "COLLECTED"] } } }),
+    prisma.foodListing.groupBy({
+      by: ["status"],
+      _count: { status: true },
+    }),
+    prisma.claim.groupBy({
+      by: ["status"],
+      _count: { _all: true },
+      _sum: { quantity: true },
+    }),
+    prisma.foodListing.aggregate({
+      where: { status: "EXPIRED" },
+      _sum: { totalQuantity: true },
+    }),
+    prisma.claim.aggregate({
+      where: { listing: { status: "EXPIRED" }, status: "COLLECTED" },
+      _sum: { quantity: true },
+    }),
+    prisma.foodListing.aggregate({
+      where: { createdAt: { gte: thirtyDaysAgo } },
+      _sum: { totalQuantity: true },
+    }),
     prisma.foodListing.count({ where: { claims: { some: {} } } }),
     prisma.claim.findMany({
       where: { listing: { createdAt: { gte: thirtyDaysAgo } } },
       select: { createdAt: true, listingId: true, listing: { select: { createdAt: true } } },
       orderBy: { createdAt: "asc" },
+      distinct: ["listingId"],
     }),
     prisma.claim.findMany({
-      where: { status: "COLLECTED", collectedAt: { gte: new Date(Date.now() - 14 * 24 * 60 * 60 * 1000) } },
+      where: { status: "COLLECTED", collectedAt: { gte: fourteenDaysAgo } },
       select: { quantity: true, collectedAt: true },
     }),
-    prisma.foodListing.groupBy({ by: ["status"], _count: { status: true } }),
   ]);
+
+  let activeProviders = 0;
+  let verifiedRecipients = 0;
+  let pendingRecipients = 0;
+  let totalUsers = 0;
+
+  for (const u of userGroups) {
+    const count = u._count._all;
+    totalUsers += count;
+    if (u.role === "PROVIDER") activeProviders += count;
+    if (u.role === "RECIPIENT" && u.verificationStatus === "VERIFIED") verifiedRecipients += count;
+    if (u.role === "RECIPIENT" && u.verificationStatus === "PENDING") pendingRecipients += count;
+  }
+
+  let activeListings = 0;
+  let expiredListings = 0;
+  let totalListings = 0;
+  for (const s of statusAgg) {
+    const count = s._count.status;
+    totalListings += count;
+    if (["AVAILABLE", "PARTIALLY_RESERVED", "FULLY_RESERVED", "PICKUP_IN_PROGRESS"].includes(s.status)) {
+      activeListings += count;
+    } else if (s.status === "EXPIRED") {
+      expiredListings += count;
+    }
+  }
+
+  let collectedCount = 0;
+  let mealsRecovered = 0;
+  let cancelledClaims = 0;
+  let noShowClaims = 0;
+  for (const c of claimGroups) {
+    const count = c._count._all;
+    const qty = c._sum.quantity ?? 0;
+    if (c.status === "COLLECTED") {
+      collectedCount += count;
+      mealsRecovered += qty;
+    } else if (c.status === "CANCELLED") {
+      cancelledClaims += count;
+    } else if (c.status === "NO_SHOW") {
+      noShowClaims += count;
+    }
+  }
 
   // Average time-to-first-claim: first claim per listing within window.
   const firstClaimPerListing = new Map<string, number>();
@@ -297,7 +369,12 @@ export async function getAdminAnalytics(): Promise<AdminAnalytics> {
     }
   }
 
-  const confirmedClaims = collectedClaims.length + cancelledClaims + noShowClaims;
+  const confirmedClaims = collectedCount + cancelledClaims + noShowClaims;
+  const expiredQuantity = Math.max(
+    0,
+    (expiredTotalQtyAgg._sum.totalQuantity ?? 0) - (collectedOnExpiredAgg._sum.quantity ?? 0)
+  );
+  const publishedQuantity = publishedQtyAgg._sum.totalQuantity ?? 0;
 
   return {
     activeProviders,
@@ -307,15 +384,15 @@ export async function getAdminAnalytics(): Promise<AdminAnalytics> {
     activeListings,
     expiredListings,
     totalListings,
-    mealsRecovered: collectedClaims.reduce((s, c) => s + c.quantity, 0),
-    expiredQuantity: expiredQtyAgg._sum.availableQuantity ?? 0,
-    publishedQuantity: publishedQtyAgg._sum.totalQuantity ?? 0,
+    mealsRecovered,
+    expiredQuantity,
+    publishedQuantity,
     cancelledClaims,
     noShowClaims,
-    collectionRate: safeRatio(collectedClaims.length, confirmedClaims),
+    collectionRate: safeRatio(collectedCount, confirmedClaims),
     noShowRate: safeRatio(noShowClaims, confirmedClaims),
     claimConversionRate: safeRatio(listingsWithClaim, totalListings),
-    expiryRate: safeRatio(expiredQtyAgg._sum.availableQuantity ?? 0, publishedQtyAgg._sum.totalQuantity ?? 0),
+    expiryRate: safeRatio(expiredQuantity, publishedQuantity),
     averageTimeToFirstClaimMinutes: avgFirstClaim,
     mealsRecoveredTrend: Array.from(trendMap.entries()).map(([date, meals]) => ({
       date: date.slice(5),

@@ -164,19 +164,22 @@ export async function createClaim(
         {
           userId: listing.providerId,
           title: "New claim received",
-          message: `A recipient reserved ${quantity} of ${listing.availableQuantity + quantity} ${listing.unit.toLowerCase()} of "${listing.foodName}". ${listing.availableQuantity - quantity} remain available.`,
+          message: `A recipient reserved ${quantity} of ${listing.availableQuantity} ${listing.unit.toLowerCase()} of "${listing.foodName}". ${listing.availableQuantity - quantity} remain available.`,
           type: "NEW_CLAIM",
         },
       ]);
+
+      const nextStatus = deriveListingStatus(
+        listing.status,
+        listing.totalQuantity,
+        listing.availableQuantity - quantity
+      );
 
       return {
         claimId: claim.id,
         quantity,
         claimToken,
-        listingStatus:
-          listing.availableQuantity - quantity === 0
-            ? "FULLY_RESERVED"
-            : "PARTIALLY_RESERVED",
+        listingStatus: nextStatus,
         availableQuantity: listing.availableQuantity - quantity,
       };
     }
@@ -192,22 +195,34 @@ export async function cancelClaim(
   claimId: string,
   recipientId: string
 ): Promise<{ restored: boolean; listingAvailable: number }> {
+  const claimPre = await prisma.claim.findUnique({
+    where: { id: claimId },
+    select: { id: true, listingId: true, recipientId: true },
+  });
+  if (!claimPre) {
+    throw new AppError(ERROR_CODES.NOT_FOUND, "Claim not found.", 404);
+  }
+  if (claimPre.recipientId !== recipientId) {
+    throw new AppError(
+      ERROR_CODES.FORBIDDEN,
+      "You can only cancel your own claims.",
+      403
+    );
+  }
+
   return prisma.$transaction(
     async (tx) => {
       const now = new Date();
+      // Consistent global lock order: FoodListing first, Claim second (prevents deadlocks).
+      await tx.$queryRaw`SELECT id FROM "FoodListing" WHERE id = ${claimPre.listingId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM "Claim" WHERE id = ${claimId} FOR UPDATE`;
+
       const claim = await tx.claim.findUnique({
         where: { id: claimId },
         include: { listing: true },
       });
       if (!claim) {
         throw new AppError(ERROR_CODES.NOT_FOUND, "Claim not found.", 404);
-      }
-      if (claim.recipientId !== recipientId) {
-        throw new AppError(
-          ERROR_CODES.FORBIDDEN,
-          "You can only cancel your own claims.",
-          403
-        );
       }
       if (claim.status === "EXPIRED") {
         // PRD §15: after the deadline the claim is simply closed — no restore.
@@ -251,19 +266,16 @@ export async function cancelClaim(
 
       if (beforeDeadline) {
         // Restore the quantity and make it claimable again (PRD §15).
-        await tx.$queryRaw`SELECT id FROM "FoodListing" WHERE id = ${claim.listingId} FOR UPDATE`;
-        const listing = await tx.foodListing.findUnique({
-          where: { id: claim.listingId },
-        });
-        if (!listing) {
-          throw new AppError(ERROR_CODES.NOT_FOUND, "Listing not found.", 404);
-        }
+        const listing = claim.listing;
         if (
           listing.status !== "EXPIRED" &&
           listing.status !== "CANCELLED" &&
           listing.status !== "COLLECTED"
         ) {
-          listingAvailable = listing.availableQuantity + claim.quantity;
+          listingAvailable = Math.min(
+            listing.totalQuantity,
+            listing.availableQuantity + claim.quantity
+          );
           await tx.foodListing.update({
             where: { id: claim.listingId },
             data: {
@@ -324,36 +336,45 @@ export async function startPickup(
   claimId: string,
   recipientId: string
 ): Promise<{ status: string }> {
-  const claim = await prisma.claim.findUnique({
+  const claimPre = await prisma.claim.findUnique({
     where: { id: claimId },
-    include: { listing: true },
+    select: { id: true, listingId: true, recipientId: true },
   });
-  if (!claim) throw new AppError(ERROR_CODES.NOT_FOUND, "Claim not found.", 404);
-  if (claim.recipientId !== recipientId) {
+  if (!claimPre) throw new AppError(ERROR_CODES.NOT_FOUND, "Claim not found.", 404);
+  if (claimPre.recipientId !== recipientId) {
     throw new AppError(ERROR_CODES.FORBIDDEN, "This is not your claim.", 403);
-  }
-  if (claim.status !== "RESERVED") {
-    throw new AppError(
-      ERROR_CODES.INVALID_STATE,
-      "Only reserved claims can start pickup.",
-      409
-    );
-  }
-  if (claim.listing.pickupDeadline.getTime() <= Date.now()) {
-    throw new AppError(ERROR_CODES.LISTING_EXPIRED, "This listing has expired.", 409);
   }
 
   return prisma.$transaction(async (tx) => {
-    assertClaimTransition("RESERVED", "PICKUP_IN_PROGRESS");
+    await tx.$queryRaw`SELECT id FROM "FoodListing" WHERE id = ${claimPre.listingId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM "Claim" WHERE id = ${claimId} FOR UPDATE`;
+
+    const claim = await tx.claim.findUnique({
+      where: { id: claimId },
+      include: { listing: true },
+    });
+    if (!claim) throw new AppError(ERROR_CODES.NOT_FOUND, "Claim not found.", 404);
+    if (claim.status !== "RESERVED") {
+      throw new AppError(
+        ERROR_CODES.INVALID_STATE,
+        "Only reserved claims can start pickup.",
+        409
+      );
+    }
+    if (
+      claim.listing.pickupDeadline.getTime() <= Date.now() ||
+      claim.listing.status === "EXPIRED"
+    ) {
+      throw new AppError(ERROR_CODES.LISTING_EXPIRED, "This listing has expired.", 409);
+    }
+
+    assertClaimTransition(claim.status, "PICKUP_IN_PROGRESS");
     await tx.claim.update({
       where: { id: claimId },
       data: { status: "PICKUP_IN_PROGRESS" },
     });
     // Listing mirrors pickup activity when fully reserved (PRD §16).
-    const listing = await tx.foodListing.findUnique({
-      where: { id: claim.listingId },
-    });
-    if (listing && listing.status === "FULLY_RESERVED") {
+    if (claim.listing.status === "FULLY_RESERVED") {
       await tx.foodListing.update({
         where: { id: claim.listingId },
         data: { status: "PICKUP_IN_PROGRESS" },
@@ -395,12 +416,12 @@ export async function confirmCollectionByQr(
   return prisma.$transaction(
     async (tx) => {
       const now = new Date();
-      const claim = await tx.claim.findUnique({
+      const initialClaim = await tx.claim.findUnique({
         where: { id: presentedClaimId },
         include: { listing: true },
       });
 
-      if (!claim || claim.listingId !== claim.listing.id) {
+      if (!initialClaim || initialClaim.listingId !== initialClaim.listing.id) {
         await audit(
           tx,
           AUDIT_ACTIONS.QR_SCAN_REJECTED,
@@ -409,6 +430,18 @@ export async function confirmCollectionByQr(
           scannerUserId,
           { reason: "CLAIM_NOT_FOUND" }
         );
+        throw new AppError(ERROR_CODES.INVALID_TOKEN, "Invalid QR code.", 401);
+      }
+
+      // Lock FoodListing first, then Claim to serialize against concurrent scans/cancels/expiry.
+      await tx.$queryRaw`SELECT id FROM "FoodListing" WHERE id = ${initialClaim.listingId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM "Claim" WHERE id = ${initialClaim.id} FOR UPDATE`;
+
+      const claim = await tx.claim.findUnique({
+        where: { id: presentedClaimId },
+        include: { listing: true },
+      });
+      if (!claim) {
         throw new AppError(ERROR_CODES.INVALID_TOKEN, "Invalid QR code.", 401);
       }
 
@@ -485,22 +518,37 @@ export async function confirmCollectionByQr(
       // Collection verified → tracking completes and live location is cleared.
       await stopTrackingForClaim(claim.id, "COMPLETED", scannerUserId, "collection_verified", tx);
 
-      // If every reserved quantity is now collected, mark the listing COLLECTED.
-      const outstanding = await tx.claim.count({
-        where: {
-          listingId: claim.listingId,
-          status: { in: ["RESERVED", "PICKUP_IN_PROGRESS", "REQUESTED"] },
-        },
-      });
-      if (outstanding === 0) {
+      // Only mark the listing COLLECTED when no active claims remain AND no unclaimed quantity remains.
+      const [outstanding, inProgress] = await Promise.all([
+        tx.claim.count({
+          where: {
+            listingId: claim.listingId,
+            status: { in: ["RESERVED", "PICKUP_IN_PROGRESS", "REQUESTED"] },
+          },
+        }),
+        tx.claim.count({
+          where: {
+            listingId: claim.listingId,
+            status: "PICKUP_IN_PROGRESS",
+          },
+        }),
+      ]);
+
+      if (outstanding === 0 && claim.listing.availableQuantity <= 0) {
         await tx.foodListing.update({
           where: { id: claim.listingId },
           data: { status: "COLLECTED", availableQuantity: 0 },
         });
-      } else if (claim.listing.status === "PICKUP_IN_PROGRESS") {
+      } else if (claim.listing.status === "PICKUP_IN_PROGRESS" && inProgress === 0) {
         await tx.foodListing.update({
           where: { id: claim.listingId },
-          data: { status: deriveListingStatus("PARTIALLY_RESERVED", claim.listing.totalQuantity, 0) === "FULLY_RESERVED" ? "FULLY_RESERVED" : "PARTIALLY_RESERVED" },
+          data: {
+            status: deriveListingStatus(
+              "PARTIALLY_RESERVED",
+              claim.listing.totalQuantity,
+              claim.listing.availableQuantity
+            ),
+          },
         });
       }
 
@@ -538,13 +586,22 @@ export async function confirmCollectionByQr(
 
 /**
  * Provider marks a claim as a no-show (admin/PRD §9 persona duty).
- * The reserved quantity is released back to the listing if still claimable.
+ * The reserved quantity is released back to the listing if before deadline.
  */
 export async function markNoShow(
   claimId: string,
   providerId: string
 ): Promise<{ quantityReleased: number }> {
+  const claimPre = await prisma.claim.findUnique({
+    where: { id: claimId },
+    select: { id: true, listingId: true },
+  });
+  if (!claimPre) throw new AppError(ERROR_CODES.NOT_FOUND, "Claim not found.", 404);
+
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "FoodListing" WHERE id = ${claimPre.listingId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM "Claim" WHERE id = ${claimId} FOR UPDATE`;
+
     const claim = await tx.claim.findUnique({
       where: { id: claimId },
       include: { listing: true },
@@ -565,6 +622,7 @@ export async function markNoShow(
       );
     }
 
+    assertClaimTransition(claim.status, "NO_SHOW");
     await tx.claim.update({
       where: { id: claimId },
       data: { status: "NO_SHOW", cancelledAt: new Date() },
@@ -573,16 +631,18 @@ export async function markNoShow(
     await stopTrackingForClaim(claimId, "STOPPED", providerId, "recipient_no_show", tx);
 
     let released = 0;
-    const listing = await tx.foodListing.findUnique({
-      where: { id: claim.listingId },
-    });
+    const listing = claim.listing;
     if (
-      listing &&
-      CLAIMABLE_LISTING_STATUSES.includes(listing.status) &&
+      listing.status !== "EXPIRED" &&
+      listing.status !== "CANCELLED" &&
+      listing.status !== "COLLECTED" &&
       listing.pickupDeadline.getTime() > Date.now()
     ) {
       released = claim.quantity;
-      const available = listing.availableQuantity + claim.quantity;
+      const available = Math.min(
+        listing.totalQuantity,
+        listing.availableQuantity + claim.quantity
+      );
       await tx.foodListing.update({
         where: { id: listing.id },
         data: {

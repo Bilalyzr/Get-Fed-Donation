@@ -7,44 +7,87 @@ import { prisma } from "@/lib/prisma";
 
 export async function getProviderDashboard(providerId: string) {
   const now = new Date();
-  const [listings, recentClaims, recentNotifications] = await Promise.all([
-    prisma.foodListing.findMany({
-      where: { providerId },
-      orderBy: { createdAt: "desc" },
-      take: 50,
-      include: { claims: { orderBy: { createdAt: "desc" }, take: 10, include: { recipient: { select: { organisationName: true, name: true } } } } },
-    }),
-    prisma.claim.findMany({
-      where: { listing: { providerId } },
-      orderBy: { createdAt: "desc" },
-      take: 15,
-      include: { listing: { select: { foodName: true, unit: true, pickupDeadline: true } }, recipient: { select: { organisationName: true } } },
-    }),
-    prisma.notification.findMany({
-      where: { userId: providerId },
-      orderBy: { createdAt: "desc" },
-      take: 10,
-    }),
-  ]);
+  const [activeListingsRows, listingGroups, claimGroups, recentClaims, recentNotifications] =
+    await Promise.all([
+      prisma.foodListing.findMany({
+        where: {
+          providerId,
+          status: {
+            in: ["AVAILABLE", "PARTIALLY_RESERVED", "FULLY_RESERVED", "PICKUP_IN_PROGRESS"],
+          },
+        },
+        orderBy: { createdAt: "desc" },
+        take: 6,
+        include: { _count: { select: { claims: true } } },
+      }),
+      prisma.foodListing.groupBy({
+        by: ["status"],
+        where: { providerId },
+        _count: { _all: true },
+        _sum: { availableQuantity: true },
+      }),
+      prisma.claim.groupBy({
+        by: ["status"],
+        where: { listing: { providerId } },
+        _count: { _all: true },
+        _sum: { quantity: true },
+      }),
+      prisma.claim.findMany({
+        where: { listing: { providerId } },
+        orderBy: { createdAt: "desc" },
+        take: 15,
+        include: {
+          listing: { select: { foodName: true, unit: true, pickupDeadline: true } },
+          recipient: { select: { organisationName: true } },
+        },
+      }),
+      prisma.notification.findMany({
+        where: { userId: providerId },
+        orderBy: { createdAt: "desc" },
+        take: 10,
+      }),
+    ]);
 
-  const active = listings.filter((l) =>
-    ["AVAILABLE", "PARTIALLY_RESERVED", "FULLY_RESERVED", "PICKUP_IN_PROGRESS"].includes(l.status)
-  );
-  const collectedClaims = listings.flatMap((l) => l.claims).filter((c) => c.status === "COLLECTED");
+  let activeCount = 0;
+  let mealsAvailable = 0;
+  let expiredListings = 0;
+  for (const g of listingGroups) {
+    if (
+      ["AVAILABLE", "PARTIALLY_RESERVED", "FULLY_RESERVED", "PICKUP_IN_PROGRESS"].includes(
+        g.status
+      )
+    ) {
+      activeCount += g._count._all;
+      mealsAvailable += g._sum.availableQuantity ?? 0;
+    } else if (g.status === "EXPIRED") {
+      expiredListings += g._count._all;
+    }
+  }
+
+  let mealsClaimed = 0;
+  let successfulCollections = 0;
+  let mealsRecovered = 0;
+  for (const c of claimGroups) {
+    const qty = c._sum.quantity ?? 0;
+    if (c.status === "COLLECTED") {
+      successfulCollections += c._count._all;
+      mealsRecovered += qty;
+      mealsClaimed += qty;
+    } else if (c.status === "RESERVED" || c.status === "PICKUP_IN_PROGRESS") {
+      mealsClaimed += qty;
+    }
+  }
 
   return {
     metrics: {
-      activeListings: active.length,
-      mealsAvailable: active.reduce((s, l) => s + l.availableQuantity, 0),
-      mealsClaimed: listings
-        .flatMap((l) => l.claims)
-        .filter((c) => ["RESERVED", "PICKUP_IN_PROGRESS", "COLLECTED"].includes(c.status))
-        .reduce((s, c) => s + c.quantity, 0),
-      successfulCollections: collectedClaims.length,
-      mealsRecovered: collectedClaims.reduce((s, c) => s + c.quantity, 0),
-      expiredListings: listings.filter((l) => l.status === "EXPIRED").length,
+      activeListings: activeCount,
+      mealsAvailable,
+      mealsClaimed,
+      successfulCollections,
+      mealsRecovered,
+      expiredListings,
     },
-    activeListings: active.slice(0, 6).map((l) => ({
+    activeListings: activeListingsRows.map((l) => ({
       id: l.id,
       foodName: l.foodName,
       status: l.status,
@@ -52,7 +95,7 @@ export async function getProviderDashboard(providerId: string) {
       availableQuantity: l.availableQuantity,
       unit: l.unit,
       pickupDeadline: l.pickupDeadline.toISOString(),
-      claimCount: l.claims.length,
+      claimCount: l._count.claims,
     })),
     recentClaims: recentClaims.map((c) => ({
       id: c.id,
@@ -77,13 +120,29 @@ export async function getProviderDashboard(providerId: string) {
 
 export async function getRecipientDashboard(recipientId: string) {
   const now = new Date();
-  const [claims, upcomingDeadlines, recentCollections, notifications] =
+  const [activeClaimsRows, upcomingDeadlines, collectedAgg, recentCollections, notifications] =
     await Promise.all([
       prisma.claim.findMany({
-        where: { recipientId },
+        where: {
+          recipientId,
+          status: { in: ["RESERVED", "PICKUP_IN_PROGRESS"] },
+          listing: { pickupDeadline: { gt: now } },
+        },
         orderBy: { createdAt: "desc" },
-        take: 50,
-        include: { listing: { select: { foodName: true, unit: true, pickupDeadline: true, status: true, latitude: true, longitude: true, pickupAddress: true } } },
+        take: 6,
+        include: {
+          listing: {
+            select: {
+              foodName: true,
+              unit: true,
+              pickupDeadline: true,
+              status: true,
+              latitude: true,
+              longitude: true,
+              pickupAddress: true,
+            },
+          },
+        },
       }),
       prisma.claim.count({
         where: {
@@ -91,6 +150,11 @@ export async function getRecipientDashboard(recipientId: string) {
           status: { in: ["RESERVED", "PICKUP_IN_PROGRESS"] },
           listing: { pickupDeadline: { gt: now } },
         },
+      }),
+      prisma.claim.aggregate({
+        where: { recipientId, status: "COLLECTED" },
+        _count: { _all: true },
+        _sum: { quantity: true },
       }),
       prisma.claim.findMany({
         where: { recipientId, status: "COLLECTED" },
@@ -105,21 +169,14 @@ export async function getRecipientDashboard(recipientId: string) {
       }),
     ]);
 
-  const activeClaims = claims.filter(
-    (c) =>
-      ["RESERVED", "PICKUP_IN_PROGRESS"].includes(c.status) &&
-      c.listing.pickupDeadline.getTime() > now.getTime()
-  );
-  const collected = claims.filter((c) => c.status === "COLLECTED");
-
   return {
     metrics: {
-      activeClaims: activeClaims.length,
+      activeClaims: upcomingDeadlines,
       upcomingDeadlines,
-      mealsCollected: collected.reduce((s, c) => s + c.quantity, 0),
-      pastCollections: collected.length,
+      mealsCollected: collectedAgg._sum.quantity ?? 0,
+      pastCollections: collectedAgg._count._all,
     },
-    activeClaims: activeClaims.slice(0, 6).map((c) => ({
+    activeClaims: activeClaimsRows.map((c) => ({
       id: c.id,
       quantity: c.quantity,
       status: c.status,

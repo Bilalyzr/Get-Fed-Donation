@@ -41,16 +41,37 @@ export async function discoverListings(
     ? new Date(now.getTime() + query.withinHours * 60 * 60 * 1000)
     : undefined;
 
-  // Server-side filtering first (PRD §49): status, deadline, quantity, category.
+  const maxDistance = query.maxDistanceKm ?? (query.latitude != null ? 25 : undefined);
+  let bboxFilter = {};
+  if (maxDistance != null && query.latitude != null && query.longitude != null) {
+    // 1 deg latitude ~= 111 km; apply generous bounding box in SQL before Haversine filter.
+    const latDelta = Math.min(90, (maxDistance / 111) * 1.25);
+    const cosLat = Math.max(0.1, Math.cos((query.latitude * Math.PI) / 180));
+    const lngDelta = Math.min(180, (maxDistance / (111 * cosLat)) * 1.25);
+    bboxFilter = {
+      latitude: { gte: query.latitude - latDelta, lte: query.latitude + latDelta },
+      longitude: { gte: query.longitude - lngDelta, lte: query.longitude + lngDelta },
+    };
+  }
+
+  const orderBy =
+    query.sort === "newest"
+      ? ({ createdAt: "desc" } as const)
+      : query.sort === "quantity"
+      ? ({ availableQuantity: "desc" } as const)
+      : ({ pickupDeadline: "asc" } as const);
+
+  // Server-side filtering first (PRD §49): status, deadline, quantity, category, bounding box.
   const rows = await prisma.foodListing.findMany({
     where: {
       status: { in: [...DISCOVERABLE_STATUSES] },
       pickupDeadline: { gt: now, ...(deadlineAfter ? { lte: deadlineAfter } : {}) },
       availableQuantity: { gte: query.minQuantity ?? 1 },
       ...(query.category ? { category: query.category } : {}),
+      ...bboxFilter,
     },
     include: { provider: { select: { organisationName: true } } },
-    orderBy: { pickupDeadline: "asc" },
+    orderBy,
     take: 200, // hard cap before client-side geo filtering
   });
 
@@ -87,7 +108,6 @@ export async function discoverListings(
   }));
 
   // Radius filter when coordinates are known.
-  const maxDistance = query.maxDistanceKm ?? (query.latitude != null ? 25 : undefined);
   if (maxDistance != null && query.latitude != null) {
     items = items.filter((i) => (i.distanceKm ?? Infinity) <= maxDistance);
   }

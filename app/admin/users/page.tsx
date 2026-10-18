@@ -25,8 +25,14 @@ export default function AdminUsersPage() {
   const [users, setUsers] = useState<UserRow[] | null>(null);
   const [tab, setTab] = useState<(typeof TABS)[number]>("ALL");
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   const load = useCallback(
     async (showSpinner = false) => {
@@ -34,7 +40,7 @@ export default function AdminUsersPage() {
       try {
         const params = new URLSearchParams();
         if (tab !== "ALL") params.set("role", tab);
-        if (search) params.set("q", search);
+        if (debouncedSearch) params.set("q", debouncedSearch);
         const res = await fetch(`/api/admin/users?${params.toString()}`);
         const json = await res.json();
         if (json.success) setUsers(json.data);
@@ -44,7 +50,7 @@ export default function AdminUsersPage() {
         setRefreshing(false);
       }
     },
-    [tab, search, toast]
+    [tab, debouncedSearch, toast]
   );
 
   useEffect(() => {

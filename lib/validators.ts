@@ -59,6 +59,15 @@ export const foodUnits = ["PORTIONS", "KG", "PACKETS"] as const;
  *   availableFrom <= pickupDeadline
  *   preparedAt <= now
  */
+const safeImageSchema = z
+  .string()
+  .trim()
+  .max(300)
+  .refine(
+    (v) => v === "" || v.startsWith("https://") || v.startsWith("http://") || v.startsWith("/"),
+    "Image must be a valid HTTP(S) or relative URL"
+  );
+
 export const createListingSchema = z
   .object({
     foodName: z.string().trim().min(2, "Food name is required").max(120),
@@ -80,7 +89,7 @@ export const createListingSchema = z
     notes: z.string().trim().max(1000).optional().or(z.literal("")),
     allergenNotes: z.string().trim().max(500).optional().or(z.literal("")),
     packagingType: z.string().trim().max(100).optional().or(z.literal("")),
-    image: z.string().trim().max(300).optional().or(z.literal("")),
+    image: safeImageSchema.optional().or(z.literal("")),
   })
   .superRefine((data, ctx) => {
     const now = Date.now();
@@ -128,7 +137,7 @@ export const updateListingSchema = z.object({
   notes: z.string().trim().max(1000).optional(),
   allergenNotes: z.string().trim().max(500).optional(),
   packagingType: z.string().trim().max(100).optional(),
-  image: z.string().trim().max(300).optional(),
+  image: safeImageSchema.optional(),
 });
 
 export const createClaimSchema = z.object({
@@ -144,21 +153,26 @@ export const qrVerifySchema = z.object({
   payload: z.string().min(20, "Invalid QR payload"),
 });
 
-export const recipientPreferenceSchema = z.object({
-  maxDistanceKm: z.coerce.number().min(0.5).max(100),
-  minimumQuantity: z.coerce.number().int().min(1).max(100_000),
-  maximumQuantity: z.coerce.number().int().min(1).max(100_000),
-  availableFrom: z
-    .string()
-    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM format")
-    .optional()
-    .or(z.literal("")),
-  availableUntil: z
-    .string()
-    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM format")
-    .optional()
-    .or(z.literal("")),
-});
+export const recipientPreferenceSchema = z
+  .object({
+    maxDistanceKm: z.coerce.number().min(0.5).max(100),
+    minimumQuantity: z.coerce.number().int().min(1).max(100_000),
+    maximumQuantity: z.coerce.number().int().min(1).max(100_000),
+    availableFrom: z
+      .string()
+      .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM format")
+      .optional()
+      .or(z.literal("")),
+    availableUntil: z
+      .string()
+      .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM format")
+      .optional()
+      .or(z.literal("")),
+  })
+  .refine((data) => data.minimumQuantity <= data.maximumQuantity, {
+    message: "Minimum quantity cannot exceed maximum quantity",
+    path: ["minimumQuantity"],
+  });
 
 export const discoverQuerySchema = z.object({
   latitude: z.coerce.number().min(-90).max(90).optional(),

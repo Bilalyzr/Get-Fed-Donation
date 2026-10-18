@@ -1,19 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { ScanLine, ArrowLeft, ShieldCheck, CheckCircle2 } from "lucide-react";
 import { QRScanner } from "@/components/QRScanner";
-import { useToast } from "@/components/Toast";
 
 export default function ScannerPage() {
-  const { toast } = useToast();
   const [lastVerified, setLastVerified] = useState<string | null>(null);
-
-  useEffect(() => {
-    toast("info", "Scanner active — each QR is verified cryptographically on the server.");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   return (
     <div className="mx-auto max-w-xl space-y-6">

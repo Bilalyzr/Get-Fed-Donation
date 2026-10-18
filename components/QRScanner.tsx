@@ -18,8 +18,11 @@ type ScanResult =
 export function QRScanner({ onResult }: { onResult?: () => void }) {
   const [scanning, setScanning] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [manualPayload, setManualPayload] = useState("");
+  const [showManual, setShowManual] = useState(false);
   const [result, setResult] = useState<ScanResult>({ kind: "idle" });
   const scannerRef = useRef<Html5Qrcode | null>(null);
+  const busyRef = useRef(false);
   const elementId = "qr-reader";
 
   useEffect(() => {
@@ -35,7 +38,34 @@ export function QRScanner({ onResult }: { onResult?: () => void }) {
     };
   }, []);
 
+  async function verifyPayload(decodedText: string) {
+    if (busyRef.current || !decodedText.trim()) return;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/claims/scan/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ payload: decodedText.trim() }),
+      });
+      const json = await res.json();
+      if (json.success) {
+        setResult({ kind: "success", message: json.data.message });
+        setManualPayload("");
+        onResult?.();
+      } else {
+        setResult({ kind: "error", message: json.message ?? "Verification failed." });
+      }
+    } catch {
+      setResult({ kind: "error", message: "Network error during verification." });
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
   async function start() {
+    if (busyRef.current) return;
     setResult({ kind: "idle" });
     try {
       const scanner = new Html5Qrcode(elementId, { verbose: false });
@@ -44,28 +74,10 @@ export function QRScanner({ onResult }: { onResult?: () => void }) {
         { facingMode: "environment" },
         { fps: 10, qrbox: { width: 240, height: 240 } },
         async (decodedText) => {
-          if (busy) return;
-          setBusy(true);
+          if (busyRef.current) return;
           await scanner.stop().catch(() => undefined);
           setScanning(false);
-          try {
-            const res = await fetch("/api/claims/scan/verify", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ payload: decodedText }),
-            });
-            const json = await res.json();
-            if (json.success) {
-              setResult({ kind: "success", message: json.data.message });
-              onResult?.();
-            } else {
-              setResult({ kind: "error", message: json.message ?? "Verification failed." });
-            }
-          } catch {
-            setResult({ kind: "error", message: "Network error during verification." });
-          } finally {
-            setBusy(false);
-          }
+          await verifyPayload(decodedText);
         },
         () => undefined // per-frame decode errors are noise
       );
@@ -74,8 +86,9 @@ export function QRScanner({ onResult }: { onResult?: () => void }) {
       setResult({
         kind: "error",
         message:
-          "Could not access the camera. Allow camera permission and use HTTPS or localhost.",
+          "Could not access the camera. Allow camera permission or use Manual Token Verification below.",
       });
+      setShowManual(true);
       console.error("[scanner] start failed:", error);
     }
   }
@@ -93,16 +106,56 @@ export function QRScanner({ onResult }: { onResult?: () => void }) {
         aria-label="QR scanner viewport"
       />
 
-      {!scanning ? (
-        <button type="button" onClick={start} className="btn-primary" disabled={busy}>
-          <Camera className="h-5 w-5" aria-hidden />
-          {busy ? "Verifying…" : "Start scanner"}
+      <div className="flex flex-wrap items-center justify-center gap-2.5">
+        {!scanning ? (
+          <button type="button" onClick={start} className="btn-primary" disabled={busy}>
+            <Camera className="h-5 w-5" aria-hidden />
+            {busy ? "Verifying…" : "Start camera scanner"}
+          </button>
+        ) : (
+          <button type="button" onClick={stop} className="btn-secondary">
+            <CameraOff className="h-5 w-5" aria-hidden />
+            Stop scanner
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => setShowManual((m) => !m)}
+          className="rounded-xl border border-zen-border bg-page px-3.5 py-2.5 text-xs font-semibold text-ink hover:bg-surface-soft transition-all"
+        >
+          {showManual ? "Hide manual input" : "Paste token manually"}
         </button>
-      ) : (
-        <button type="button" onClick={stop} className="btn-secondary">
-          <CameraOff className="h-5 w-5" aria-hidden />
-          Stop scanner
-        </button>
+      </div>
+
+      {showManual && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void verifyPayload(manualPayload);
+          }}
+          className="w-full max-w-sm space-y-2 rounded-2xl border border-zen-border bg-page/40 p-3.5"
+        >
+          <label htmlFor="manual-qr-payload" className="block text-xs font-serif font-bold text-ink">
+            Manual Signed Handshake Token
+          </label>
+          <div className="flex gap-2">
+            <input
+              id="manual-qr-payload"
+              type="text"
+              value={manualPayload}
+              onChange={(e) => setManualPayload(e.target.value)}
+              placeholder='Paste signed QR payload…'
+              className="flex-1 rounded-xl border border-zen-border bg-white px-3 py-2 text-xs font-mono text-ink focus:border-primary focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={busy || !manualPayload.trim()}
+              className="rounded-xl bg-primary px-3.5 py-2 text-xs font-semibold text-white hover:bg-primary-hover disabled:opacity-50 transition-all"
+            >
+              Verify
+            </button>
+          </div>
+        </form>
       )}
 
       {result.kind === "success" && (

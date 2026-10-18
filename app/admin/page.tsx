@@ -62,7 +62,9 @@ export default function AdminOverviewPage() {
 
   useEffect(() => {
     loadData();
-    const interval = setInterval(() => loadData(), 20_000);
+    const interval = setInterval(() => {
+      if (!document.hidden) loadData();
+    }, 20_000);
     return () => clearInterval(interval);
   }, [loadData]);
 
@@ -326,7 +328,29 @@ export default function AdminOverviewPage() {
                   </span>
                 </div>
               </div>
-              <StatusBadge status={log.entityType === "User" ? "VERIFIED" : "COLLECTED"} />
+              <StatusBadge
+                status={
+                  log.action?.includes("SUSPEND")
+                    ? "SUSPENDED"
+                    : log.action?.includes("CANCEL")
+                    ? "CANCELLED"
+                    : log.action?.includes("EXPIRE")
+                    ? "EXPIRED"
+                    : log.action?.includes("NOSHOW") || log.action?.includes("NO_SHOW")
+                    ? "NO_SHOW"
+                    : log.action?.includes("COLLECT")
+                    ? "COLLECTED"
+                    : log.action?.includes("PICKUP")
+                    ? "PICKUP_IN_PROGRESS"
+                    : log.action?.includes("CLAIM")
+                    ? "RESERVED"
+                    : log.action?.includes("LISTING_CREATE")
+                    ? "AVAILABLE"
+                    : log.entityType === "User"
+                    ? "VERIFIED"
+                    : "COLLECTED"
+                }
+              />
             </div>
           ))}
         </div>

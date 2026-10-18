@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { requireUser, requireRole } from "@/lib/session";
 import { updateListingSchema } from "@/lib/validators";
-import { ok, withApi } from "@/lib/api";
+import { ok, fail, ERROR_CODES, withApi } from "@/lib/api";
 import { getListing, updateListing } from "@/services/listing.service";
 import { haversineDistanceKm } from "@/lib/distance";
 
@@ -14,29 +14,38 @@ export const GET = withApi<{ params: { id: string } }>(async (_req, { params }) 
   const user = await requireUser();
   const listing = await getListing(params.id);
   if (!listing) {
-    return ok(null, 404);
+    return fail(ERROR_CODES.NOT_FOUND, "Listing not found.", 404);
   }
+
+  const [myClaim, provider, claimCount] = await Promise.all([
+    prisma.claim.findFirst({
+      where: {
+        listingId: listing.id,
+        recipientId: user.id,
+        status: { in: ["RESERVED", "PICKUP_IN_PROGRESS", "COLLECTED"] },
+      },
+      select: { id: true, quantity: true, status: true },
+    }),
+    prisma.user.findUnique({
+      where: { id: listing.providerId },
+      select: { organisationName: true, latitude: true, longitude: true },
+    }),
+    prisma.claim.count({ where: { listingId: listing.id } }),
+  ]);
 
   const isOwner = listing.providerId === user.id;
   const isAdmin = user.role === "ADMIN";
   const isDiscoverable = ["AVAILABLE", "PARTIALLY_RESERVED"].includes(listing.status);
-  const hasActiveClaim = await prisma.claim.findFirst({
-    where: { listingId: listing.id, recipientId: user.id, status: { in: ["RESERVED", "PICKUP_IN_PROGRESS", "COLLECTED"] } },
-    select: { id: true },
-  });
 
-  if (!isOwner && !isAdmin && !isDiscoverable && !hasActiveClaim) {
-    return ok(null, 404);
+  if (!isOwner && !isAdmin && !isDiscoverable && !myClaim) {
+    return fail(ERROR_CODES.NOT_FOUND, "Listing not found.", 404);
   }
 
-  const provider = await prisma.user.findUnique({
-    where: { id: listing.providerId },
-    select: { organisationName: true, latitude: true, longitude: true },
-  });
-
   const url = new URL(_req.url);
-  const lat = Number(url.searchParams.get("latitude"));
-  const lng = Number(url.searchParams.get("longitude"));
+  const latParam = url.searchParams.get("latitude");
+  const lngParam = url.searchParams.get("longitude");
+  const lat = latParam != null && latParam !== "" ? Number(latParam) : NaN;
+  const lng = lngParam != null && lngParam !== "" ? Number(lngParam) : NaN;
   const distanceKm =
     Number.isFinite(lat) && Number.isFinite(lng) && provider
       ? Math.round(
@@ -46,16 +55,6 @@ export const GET = withApi<{ params: { id: string } }>(async (_req, { params }) 
           ) * 10
         ) / 10
       : null;
-
-  // Recipients never see the provider's private contact details (PRD §48).
-  const myClaim = hasActiveClaim
-    ? await prisma.claim.findFirst({
-        where: { listingId: listing.id, recipientId: user.id, status: { in: ["RESERVED", "PICKUP_IN_PROGRESS", "COLLECTED"] } },
-        select: { id: true, quantity: true, status: true },
-      })
-    : null;
-
-  const claimCount = await prisma.claim.count({ where: { listingId: listing.id } });
 
   return ok({
     listing: {

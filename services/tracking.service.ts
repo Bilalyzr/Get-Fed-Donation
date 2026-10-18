@@ -123,11 +123,6 @@ export async function submitLocation(
   recipientId: string,
   input: LocationInput
 ) {
-  const claim = await loadClaimWithListing(claimId);
-  if (claim.recipientId !== recipientId) {
-    throw new AppError(ERROR_CODES.FORBIDDEN, "This is not your claim.", 403);
-  }
-
   // Coordinate + accuracy validation (spec §6 / §15)
   if (
     !Number.isFinite(input.latitude) ||
@@ -151,7 +146,14 @@ export async function submitLocation(
     throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Location timestamp is too far from server time.", 422);
   }
 
-  const session = await prisma.pickupTrackingSession.findUnique({ where: { claimId } });
+  const [claim, session] = await Promise.all([
+    loadClaimWithListing(claimId),
+    prisma.pickupTrackingSession.findUnique({ where: { claimId } }),
+  ]);
+
+  if (claim.recipientId !== recipientId) {
+    throw new AppError(ERROR_CODES.FORBIDDEN, "This is not your claim.", 403);
+  }
   if (!session) {
     throw new AppError(ERROR_CODES.NOT_FOUND, "No tracking session for this claim.", 404);
   }
@@ -164,8 +166,70 @@ export async function submitLocation(
     throw new AppError(ERROR_CODES.INVALID_STATE, "This claim is no longer eligible for tracking.", 409);
   }
 
-  // ---- persist the latest fix ------------------------------------------
-  await prisma.pickupTrackingSession.update({
+  // ---- road route + ETA (throttled, fail-safe) --------------------------
+  const route = await calculateRoute(
+    `tracking:${claimId}`,
+    { latitude: input.latitude, longitude: input.longitude },
+    { latitude: claim.listing.latitude, longitude: claim.listing.longitude }
+  );
+
+  // ---- compute arrival, delay, and stale transitions in memory ----------
+  const distance = distanceMeters(
+    { latitude: input.latitude, longitude: input.longitude },
+    { latitude: claim.listing.latitude, longitude: claim.listing.longitude }
+  );
+  const qualifies =
+    distance <= TRACKING_CONFIG.arrivalRadiusMeters &&
+    input.accuracyMeters <= TRACKING_CONFIG.maxAccuracyMeters;
+
+  let fixes = session.consecutiveArrivalFixes + (qualifies ? 1 : 0);
+  if (!qualifies) fixes = 0;
+
+  let nextStatus = session.status;
+  let nextArrivalDetectedAt = session.arrivalDetectedAt;
+  let nextArrivalAlertSentAt = session.arrivalAlertSentAt;
+  let newlyArrived = false;
+
+  const rearmDistance =
+    TRACKING_CONFIG.arrivalRadiusMeters * TRACKING_CONFIG.arrivalHysteresisFactor;
+  if (session.status === "ARRIVED" && distance > rearmDistance) {
+    nextStatus = "ACTIVE";
+    nextArrivalDetectedAt = null;
+    fixes = 0;
+  } else if (
+    session.status !== "ARRIVED" &&
+    fixes >= TRACKING_CONFIG.arrivalFixThreshold
+  ) {
+    nextStatus = "ARRIVED";
+    nextArrivalDetectedAt = now;
+    newlyArrived = true;
+    if (!nextArrivalAlertSentAt) {
+      nextArrivalAlertSentAt = now;
+    }
+  }
+
+  let nextDelayAlertSentAt = session.delayAlertSentAt;
+  let newlyDelayed = false;
+  if (route.available && route.durationSeconds != null) {
+    const etaMs = route.durationSeconds * 1000;
+    const bufferMs = TRACKING_CONFIG.pickupBufferMinutes * 60_000;
+    const expectedArrival = now.getTime() + etaMs + bufferMs;
+    const delayed = expectedArrival > claim.listing.pickupDeadline.getTime();
+    if (!delayed) {
+      if (session.delayAlertSentAt) {
+        const quietMs = now.getTime() - session.delayAlertSentAt.getTime();
+        if (quietMs > TRACKING_CONFIG.delayRearmMinutes * 60_000) {
+          nextDelayAlertSentAt = null;
+        }
+      }
+    } else if (!session.delayAlertSentAt) {
+      nextDelayAlertSentAt = now;
+      newlyDelayed = true;
+    }
+  }
+
+  // ---- single combined DB write for fix + route + arrival/delay/stale ---
+  const updatedSession = await prisma.pickupTrackingSession.update({
     where: { claimId },
     data: {
       lastLatitude: input.latitude,
@@ -175,91 +239,34 @@ export async function submitLocation(
       speedMps: input.speedMps ?? null,
       lastLocationAt: now,
       clientTimestamp: input.clientTimestamp,
-    },
-  });
-
-  // ---- road route + ETA (throttled, fail-safe) --------------------------
-  const route = await calculateRoute(
-    `tracking:${claimId}`,
-    { latitude: input.latitude, longitude: input.longitude },
-    { latitude: claim.listing.latitude, longitude: claim.listing.longitude }
-  );
-  await prisma.pickupTrackingSession.update({
-    where: { claimId },
-    data: {
       routeAvailable: route.available,
       routeDistanceMeters: route.available ? route.distanceMeters : null,
       routeDurationSeconds: route.available ? route.durationSeconds : null,
       routeGeometry: route.available ? (route.geometry as Prisma.InputJsonValue) : Prisma.JsonNull,
+      status: nextStatus,
+      consecutiveArrivalFixes: fixes,
+      arrivalDetectedAt: nextArrivalDetectedAt,
+      arrivalAlertSentAt: nextArrivalAlertSentAt,
+      delayAlertSentAt: nextDelayAlertSentAt,
+      staleAlertSentAt: null,
     },
   });
 
-  // ---- arrival detection (spec §9) --------------------------------------
-  await evaluateArrival(claim, {
-    latitude: input.latitude,
-    longitude: input.longitude,
-  }, input.accuracyMeters, recipientId);
-
-  // ---- delay + stale evaluation (spec §10) ------------------------------
-  await evaluateDelay(claim, route, recipientId);
-  await evaluateStale(claim, recipientId, now, false);
-
-  return getTrackingState(claimId, recipientId, "RECIPIENT");
-}
-
-async function evaluateArrival(
-  claim: ClaimWithListing,
-  point: { latitude: number; longitude: number },
-  accuracyMeters: number,
-  actorId: string
-) {
-  const session = await prisma.pickupTrackingSession.findUnique({ where: { claimId: claim.id } });
-  if (!session) return;
-
-  const distance = distanceMeters(point, {
-    latitude: claim.listing.latitude,
-    longitude: claim.listing.longitude,
-  });
-  const qualifies =
-    distance <= TRACKING_CONFIG.arrivalRadiusMeters &&
-    accuracyMeters <= TRACKING_CONFIG.maxAccuracyMeters;
-
-  let fixes = session.consecutiveArrivalFixes + (qualifies ? 1 : 0);
-  if (!qualifies) fixes = 0;
-
-  // Hysteresis: once ARRIVED, only a large move away re-arms tracking.
-  const rearmDistance = TRACKING_CONFIG.arrivalRadiusMeters * TRACKING_CONFIG.arrivalHysteresisFactor;
-  if (session.status === "ARRIVED" && distance > rearmDistance) {
-    await prisma.pickupTrackingSession.update({
-      where: { claimId: claim.id },
-      data: { status: "ACTIVE", arrivalDetectedAt: null, consecutiveArrivalFixes: 0 },
-    });
-    return;
-  }
-
-  if (
-    session.status !== "ARRIVED" &&
-    fixes >= TRACKING_CONFIG.arrivalFixThreshold
-  ) {
-    const now = new Date();
-    const updated = await prisma.pickupTrackingSession.update({
-      where: { claimId: claim.id },
-      data: { status: "ARRIVED", arrivalDetectedAt: now, consecutiveArrivalFixes: fixes },
-    });
-    await audit(prisma, "TRACKING_ARRIVED", "PickupTrackingSession", updated.id, actorId, {
+  // ---- fire side-effect notifications/audits when thresholds crossed ----
+  if (newlyArrived) {
+    await audit(prisma, "TRACKING_ARRIVED", "PickupTrackingSession", updatedSession.id, recipientId, {
       claimId: claim.id,
       distanceMeters: Math.round(distance),
-      accuracyMeters,
+      accuracyMeters: input.accuracyMeters,
     });
-
-    // Deduplicated arrival alert (arrivalAlertSentAt guard)
-    if (!updated.arrivalAlertSentAt) {
-      await prisma.pickupTrackingSession.update({
-        where: { claimId: claim.id },
-        data: { arrivalAlertSentAt: now },
-      });
-      await notifyProvider(claim, "Recipient arrived", `The recipient has arrived to collect "${claim.listing.foodName}". Ready to scan their QR.`, "TRACKING_ARRIVED");
+    if (!session.arrivalAlertSentAt) {
       await createNotifications(prisma, [
+        {
+          userId: claim.listing.providerId,
+          title: "Recipient arrived",
+          message: `The recipient has arrived to collect "${claim.listing.foodName}". Ready to scan their QR.`,
+          type: "TRACKING_ARRIVED",
+        },
         {
           userId: claim.recipientId,
           title: "Arrival confirmed",
@@ -268,89 +275,40 @@ async function evaluateArrival(
         },
       ]);
     }
-    return;
   }
 
-  if (fixes !== session.consecutiveArrivalFixes) {
-    await prisma.pickupTrackingSession.update({
-      where: { claimId: claim.id },
-      data: { consecutiveArrivalFixes: fixes },
+  if (newlyDelayed && route.available && route.durationSeconds != null) {
+    await audit(prisma, "TRACKING_DELAYED", "PickupTrackingSession", updatedSession.id, recipientId, {
+      claimId: claim.id,
+      etaSeconds: route.durationSeconds,
     });
-  }
-}
-
-async function evaluateDelay(
-  claim: ClaimWithListing,
-  route: { available: boolean; durationSeconds?: number },
-  actorId: string
-) {
-  if (!route.available || route.durationSeconds == null) return;
-  const session = await prisma.pickupTrackingSession.findUnique({ where: { claimId: claim.id } });
-  if (!session) return;
-
-  const now = new Date();
-  const etaMs = route.durationSeconds * 1000;
-  const bufferMs = TRACKING_CONFIG.pickupBufferMinutes * 60_000;
-  const expectedArrival = now.getTime() + etaMs + bufferMs;
-  const delayed = expectedArrival > claim.listing.pickupDeadline.getTime();
-
-  if (!delayed) {
-    // On time again → re-arm the delay alert after a quiet period
-    if (session.delayAlertSentAt) {
-      const quietMs = now.getTime() - session.delayAlertSentAt.getTime();
-      if (quietMs > TRACKING_CONFIG.delayRearmMinutes * 60_000) {
-        await prisma.pickupTrackingSession.update({
-          where: { claimId: claim.id },
-          data: { delayAlertSentAt: null },
-        });
-      }
-    }
-    return;
+    const etaMinutes = Math.max(1, Math.round(route.durationSeconds / 60));
+    await createNotifications(prisma, [
+      {
+        userId: claim.listing.providerId,
+        title: "Pickup may be late",
+        message: `The recipient's ETA (${etaMinutes} min plus buffer) may miss the deadline for "${claim.listing.foodName}".`,
+        type: "TRACKING_DELAYED",
+      },
+      {
+        userId: claim.recipientId,
+        title: "You might miss the pickup deadline",
+        message: `Your ETA (~${etaMinutes} min) plus the safety buffer exceeds the pickup deadline for "${claim.listing.foodName}". Consider hurrying or cancelling so the food returns to available.`,
+        type: "TRACKING_DELAYED",
+      },
+    ]);
   }
 
-  if (session.delayAlertSentAt) return; // deduplicated
-
-  await prisma.pickupTrackingSession.update({
-    where: { claimId: claim.id },
-    data: { delayAlertSentAt: now },
-  });
-  await audit(prisma, "TRACKING_DELAYED", "PickupTrackingSession", session.id, actorId, {
-    claimId: claim.id,
-    etaSeconds: route.durationSeconds,
-  });
-  const etaMinutes = Math.max(1, Math.round(route.durationSeconds / 60));
-  await notifyProvider(claim, "Pickup may be late", `The recipient's ETA (${etaMinutes} min plus buffer) may miss the deadline for "${claim.listing.foodName}".`, "TRACKING_DELAYED");
-  await createNotifications(prisma, [
-    {
-      userId: claim.recipientId,
-      title: "You might miss the pickup deadline",
-      message: `Your ETA (~${etaMinutes} min) plus the safety buffer exceeds the pickup deadline for "${claim.listing.foodName}". Consider hurrying or cancelling so the food returns to available.`,
-      type: "TRACKING_DELAYED",
-    },
-  ]);
+  return buildTrackingStateResponse(claim, updatedSession, "RECIPIENT", now);
 }
 
 async function evaluateStale(
   claim: ClaimWithListing,
+  session: PickupTrackingSession,
   actorId: string | null,
-  now: Date,
-  stale: boolean
+  now: Date
 ) {
-  const session = await prisma.pickupTrackingSession.findUnique({ where: { claimId: claim.id } });
-  if (!session || !session.lastLocationAt) return;
-
-  if (!stale) {
-    // fresh fix clears any stale episode
-    if (session.staleAlertSentAt) {
-      await prisma.pickupTrackingSession.update({
-        where: { claimId: claim.id },
-        data: { staleAlertSentAt: null },
-      });
-    }
-    return;
-  }
-
-  if (session.staleAlertSentAt) return; // deduplicated per episode
+  if (!session.lastLocationAt || session.staleAlertSentAt) return;
   await prisma.pickupTrackingSession.update({
     where: { claimId: claim.id },
     data: { staleAlertSentAt: now },
@@ -369,40 +327,30 @@ async function notifyProvider(claim: ClaimWithListing, title: string, message: s
   ]);
 }
 
-export async function getTrackingState(
-  claimId: string,
-  userId: string,
-  role: "RECIPIENT" | "PROVIDER"
+function buildTrackingStateResponse(
+  claim: ClaimWithListing,
+  session: PickupTrackingSession | null,
+  viewerRole: "RECIPIENT" | "PROVIDER",
+  now: Date
 ) {
-  const claim = await loadClaimWithListing(claimId);
-  const isRecipient = claim.recipientId === userId;
-  const isProvider = claim.listing.providerId === userId;
-  if (!isRecipient && !isProvider) {
-    throw new AppError(ERROR_CODES.FORBIDDEN, "You are not part of this pickup.", 403);
-  }
-
-  const session = await prisma.pickupTrackingSession.findUnique({ where: { claimId } });
-  const now = new Date();
   const trackable = isClaimTrackable(claim, now);
   const activeLike = session ? session.status === "ACTIVE" || session.status === "ARRIVED" : false;
-
-  // Coordinates are returned ONLY for an active, eligible session (spec §6/§15)
-  const showLocation = !!session && activeLike && trackable && session.lastLatitude != null && session.lastLongitude != null;
+  const showLocation =
+    !!session &&
+    activeLike &&
+    trackable &&
+    session.lastLatitude != null &&
+    session.lastLongitude != null;
   const stale =
     showLocation &&
     session!.lastLocationAt != null &&
-    now.getTime() - session!.lastLocationAt!.getTime() > TRACKING_CONFIG.staleThresholdSeconds * 1000;
+    now.getTime() - session!.lastLocationAt!.getTime() >
+      TRACKING_CONFIG.staleThresholdSeconds * 1000;
 
-  // A polling reader observing staleness triggers the deduplicated alert.
-  if (stale) {
-    await evaluateStale(claim, null, now, true);
-  }
-
-  // Display status: live statuses stay live only while the claim is eligible;
-  // otherwise the journey is effectively over (cron will finalise the row).
-  const displayStatus = !trackable && (session?.status === "ACTIVE" || session?.status === "ARRIVED")
-    ? "STOPPED"
-    : session?.status;
+  const displayStatus =
+    !trackable && (session?.status === "ACTIVE" || session?.status === "ARRIVED")
+      ? "STOPPED"
+      : session?.status;
 
   return {
     claim: {
@@ -428,26 +376,58 @@ export async function getTrackingState(
           recipientLocation: showLocation
             ? { latitude: session.lastLatitude!, longitude: session.lastLongitude! }
             : null,
-          route: showLocation && session.routeAvailable
-            ? {
-                available: true,
-                distanceMeters: session.routeDistanceMeters,
-                durationSeconds: session.routeDurationSeconds,
-                geometry: session.routeGeometry,
-              }
-            : { available: false as const },
+          route:
+            showLocation && session.routeAvailable
+              ? {
+                  available: true,
+                  distanceMeters: session.routeDistanceMeters,
+                  durationSeconds: session.routeDurationSeconds,
+                  geometry: session.routeGeometry,
+                }
+              : { available: false as const },
           arrivalDetectedAt: session.arrivalDetectedAt?.toISOString() ?? null,
           delayLikely:
             showLocation &&
             session.routeAvailable &&
             session.routeDurationSeconds != null &&
-            now.getTime() + session.routeDurationSeconds * 1000 + TRACKING_CONFIG.pickupBufferMinutes * 60_000 >
+            now.getTime() +
+              session.routeDurationSeconds * 1000 +
+              TRACKING_CONFIG.pickupBufferMinutes * 60_000 >
               claim.listing.pickupDeadline.getTime(),
           stale: !!stale,
         }
       : null,
-    viewerRole: isRecipient ? "RECIPIENT" : "PROVIDER",
+    viewerRole,
   };
+}
+
+export async function getTrackingState(
+  claimId: string,
+  userId: string,
+  role?: "RECIPIENT" | "PROVIDER" | "ADMIN"
+) {
+  const [claim, session] = await Promise.all([
+    loadClaimWithListing(claimId),
+    prisma.pickupTrackingSession.findUnique({ where: { claimId } }),
+  ]);
+
+  const isRecipient = claim.recipientId === userId;
+  const isProvider = claim.listing.providerId === userId;
+  const isAdmin = role === "ADMIN";
+  if (!isRecipient && !isProvider && !isAdmin) {
+    throw new AppError(ERROR_CODES.FORBIDDEN, "You are not part of this pickup.", 403);
+  }
+
+  const now = new Date();
+  const viewerRole: "RECIPIENT" | "PROVIDER" = isRecipient ? "RECIPIENT" : "PROVIDER";
+  const response = buildTrackingStateResponse(claim, session, viewerRole, now);
+
+  // A polling reader observing staleness triggers the deduplicated alert.
+  if (session && response.tracking?.stale) {
+    await evaluateStale(claim, session, null, now);
+  }
+
+  return response;
 }
 
 // ---------------------------------------------------------------------------

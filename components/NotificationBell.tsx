@@ -90,13 +90,23 @@ export function NotificationBell() {
   }, []);
 
   async function markAllRead() {
-    await fetch("/api/notifications", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
-    });
-    setItems((prev) => prev.map((n) => ({ ...n, read: true })));
-    setUnread(0);
+    try {
+      const res = await fetch("/api/notifications", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      if (!res.ok) return;
+      setItems((prev) => {
+        const next = prev.map((n) => ({ ...n, read: true }));
+        cachedData = { notifications: next, unreadCount: 0 };
+        lastFetchTime = Date.now();
+        return next;
+      });
+      setUnread(0);
+    } catch {
+      // ignore transient network errors
+    }
   }
 
   return (

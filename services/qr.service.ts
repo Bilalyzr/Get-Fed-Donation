@@ -15,7 +15,14 @@ import crypto from "crypto";
 // ---------------------------------------------------------------------------
 
 function authSecret(): string {
-  return process.env.AUTH_SECRET ?? process.env.NEXTAUTH_SECRET ?? "fws-dev-secret";
+  const secret = process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET;
+  if (!secret) {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("CRITICAL: AUTH_SECRET or NEXTAUTH_SECRET must be set in production.");
+    }
+    return "fws-dev-secret";
+  }
+  return secret;
 }
 
 export type QrPayload = {

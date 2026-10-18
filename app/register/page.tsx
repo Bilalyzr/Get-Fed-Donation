@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { UserPlus, AlertTriangle, Building2, Store, HeartHandshake, Loader2, ArrowRight } from "lucide-react";
+import { UserPlus, AlertTriangle, Building2, Store, HeartHandshake, Loader2, ArrowRight, Eye, EyeOff, Crosshair, CheckCircle2 } from "lucide-react";
 import { registerSchema, type RegisterInput } from "@/lib/validators";
 import { Logo } from "@/components/Logo";
 import { BackButton } from "@/components/BackButton";
@@ -20,6 +20,9 @@ export default function RegisterPage() {
   const { data: session, status } = useSession();
   const [serverError, setServerError] = useState<string | null>(null);
   const [pendingVerification, setPendingVerification] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [coords, setCoords] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [locating, setLocating] = useState(false);
 
   useEffect(() => {
     if (status === "authenticated" && session?.user) {
@@ -50,13 +53,33 @@ export default function RegisterPage() {
 
   const role = watch("role");
 
+  function captureLocation() {
+    if (!("geolocation" in navigator)) return;
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setCoords({
+          latitude: Number(pos.coords.latitude.toFixed(6)),
+          longitude: Number(pos.coords.longitude.toFixed(6)),
+        });
+        setLocating(false);
+      },
+      () => setLocating(false),
+      { enableHighAccuracy: true, timeout: 8_000 }
+    );
+  }
+
   async function onSubmit(data: RegisterInput) {
     setServerError(null);
     try {
       const res = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...data, latitude: null, longitude: null }),
+        body: JSON.stringify({
+          ...data,
+          latitude: coords?.latitude ?? null,
+          longitude: coords?.longitude ?? null,
+        }),
       });
       const json = await res.json();
       if (!json.success) {
@@ -248,17 +271,53 @@ export default function RegisterPage() {
               <label htmlFor="password" className="mb-1.5 block text-sm font-medium text-zen-text">
                 Password
               </label>
-              <input
-                id="password"
-                type="password"
-                className={inputClass}
-                placeholder="At least 8 characters"
-                autoComplete="new-password"
-                {...register("password")}
-              />
+              <div className="relative">
+                <input
+                  id="password"
+                  type={showPassword ? "text" : "password"}
+                  className={`${inputClass} pr-10`}
+                  placeholder="At least 8 characters"
+                  autoComplete="new-password"
+                  {...register("password")}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((s) => !s)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-zen-muted hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" aria-hidden /> : <Eye className="h-4 w-4" aria-hidden />}
+                </button>
+              </div>
               {errors.password && (
                 <p className="mt-1 text-xs text-rose-600" role="alert">{errors.password.message}</p>
               )}
+            </div>
+
+            <div className="flex items-center justify-between rounded-xl border border-zen-border bg-page/40 px-3.5 py-2.5 text-xs">
+              <div className="text-zen-muted">
+                {coords ? (
+                  <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-primary">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    GPS anchored ({coords.latitude.toFixed(3)}, {coords.longitude.toFixed(3)})
+                  </span>
+                ) : (
+                  <span>Anchor your campus GPS for instant distance matching</span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={captureLocation}
+                disabled={locating}
+                className="inline-flex items-center gap-1 rounded-lg border border-zen-border bg-white px-2.5 py-1 text-xs font-semibold text-ink hover:bg-surface-soft transition-all"
+              >
+                {locating ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+                ) : (
+                  <Crosshair className="h-3.5 w-3.5 text-primary" />
+                )}
+                <span>{coords ? "Update GPS" : "Use GPS"}</span>
+              </button>
             </div>
 
             <button

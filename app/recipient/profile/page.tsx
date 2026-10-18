@@ -84,14 +84,20 @@ export default function RecipientProfilePage() {
   }
 
   async function save() {
+    const parsed = recipientPreferenceSchema.safeParse(prefs);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0];
+      toast("error", firstIssue?.message ?? "Invalid preferences.");
+      return;
+    }
+
     setSaving(true);
     try {
-      const payload: Record<string, unknown> = { preferences: prefs };
+      const payload: Record<string, unknown> = { preferences: parsed.data };
       if (coords) {
         payload.latitude = coords.latitude;
         payload.longitude = coords.longitude;
       }
-      recipientPreferenceSchema.parse(prefs);
 
       const res = await fetch("/api/recipient/profile", {
         method: "PATCH",
@@ -101,7 +107,7 @@ export default function RecipientProfilePage() {
       const json = await res.json();
       if (json.success) {
         toast("success", "Preferences saved to matching engine.");
-        await updateSession({ verificationStatus: profile?.verificationStatus });
+        await updateSession();
       } else {
         toast("error", json.message ?? "Update failed.");
       }

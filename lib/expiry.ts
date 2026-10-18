@@ -31,19 +31,32 @@ export async function expireOverdueListings(
       pickupDeadline: { lte: now },
       status: { in: [...EXPIRABLE_STATUSES] },
     },
-    include: { claims: true, provider: true },
+    include: { claims: true },
+    take: 100,
   });
 
   const processedNames: { id: string; foodName: string }[] = [];
 
   for (const listing of overdue) {
-    await prisma.$transaction(async (tx) => {
-      await tx.foodListing.update({
+    const expired = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "FoodListing" WHERE id = ${listing.id} FOR UPDATE`;
+      const current = await tx.foodListing.findUnique({
         where: { id: listing.id },
+        include: { claims: true },
+      });
+      if (
+        !current ||
+        !EXPIRABLE_STATUSES.includes(current.status as (typeof EXPIRABLE_STATUSES)[number])
+      ) {
+        return false;
+      }
+
+      await tx.foodListing.update({
+        where: { id: current.id },
         data: { status: "EXPIRED", availableQuantity: 0 },
       });
 
-      const activeClaims = listing.claims.filter(
+      const activeClaims = current.claims.filter(
         (c) => c.status === "RESERVED" || c.status === "PICKUP_IN_PROGRESS" || c.status === "REQUESTED"
       );
 
@@ -61,47 +74,52 @@ export async function expireOverdueListings(
         tx,
         AUDIT_ACTIONS.LISTING_EXPIRED,
         "FoodListing",
-        listing.id,
-        listing.providerId,
+        current.id,
+        current.providerId,
         {
-          foodName: listing.foodName,
-          wastedQuantity: listing.availableQuantity,
+          foodName: current.foodName,
+          wastedQuantity: current.availableQuantity,
           activeClaimsExpired: activeClaims.length,
         }
       );
 
       await createNotifications(tx, [
         {
-          userId: listing.providerId,
+          userId: current.providerId,
           title: "Listing expired",
-          message: `Your listing "${listing.foodName}" has passed its pickup deadline and is no longer claimable.`,
+          message: `Your listing "${current.foodName}" has passed its pickup deadline and is no longer claimable.`,
           type: "LISTING_EXPIRED",
         },
         ...activeClaims.map((claim) => ({
           userId: claim.recipientId,
           title: "Listing expired",
-          message: `"${listing.foodName}" expired before pickup. Your reservation for ${claim.quantity} was closed.`,
+          message: `"${current.foodName}" expired before pickup. Your reservation for ${claim.quantity} was closed.`,
           type: "LISTING_EXPIRED" as const,
         })),
       ]);
+
+      return true;
     });
 
-    processedNames.push({ id: listing.id, foodName: listing.foodName });
+    if (expired) {
+      processedNames.push({ id: listing.id, foodName: listing.foodName });
+    }
   }
 
-  return { processed: overdue.length, listings: processedNames };
+  return { processed: processedNames.length, listings: processedNames };
 }
 
 // ---------------------------------------------------------------------------
 // Pickup reminders (PRD §25 #4): notify recipients with a RESERVED claim
-// whose listing deadline falls within the next 30 minutes, at most once
-// (reminderSentAt guard).
+// whose listing deadline falls within the next 30 minutes, at most once per
+// claim/listing window.
 // ---------------------------------------------------------------------------
 
 export async function sendPickupReminders(
   now = new Date()
 ): Promise<{ sent: number }> {
   const windowEnd = new Date(now.getTime() + 30 * 60_000);
+  const dedupeSince = new Date(now.getTime() - 45 * 60_000);
 
   const upcoming = await prisma.claim.findMany({
     where: {
@@ -113,24 +131,45 @@ export async function sendPickupReminders(
     include: { listing: true },
   });
 
-  let sent = 0;
+  if (upcoming.length === 0) return { sent: 0 };
+
+  // Deduplicate against recent PICKUP_REMINDER notifications so the 1-minute
+  // cron never spams recipients every minute for 30 minutes.
+  const recipientIds = Array.from(new Set(upcoming.map((c) => c.recipientId)));
+  const recentReminders = await prisma.notification.findMany({
+    where: {
+      userId: { in: recipientIds },
+      type: "PICKUP_REMINDER",
+      createdAt: { gte: dedupeSince },
+    },
+    select: { userId: true, message: true },
+  });
+
+  const payloads = [];
   for (const claim of upcoming) {
+    const marker = `"${claim.listing.foodName}" (${claim.quantity} ${claim.listing.unit.toLowerCase()})`;
+    const alreadySent = recentReminders.some(
+      (n) => n.userId === claim.recipientId && n.message.includes(marker)
+    );
+    if (alreadySent) continue;
+
     const minutesLeft = Math.max(
       1,
       Math.round(
         (claim.listing.pickupDeadline.getTime() - now.getTime()) / 60_000
       )
     );
-    await createNotifications(prisma, [
-      {
-        userId: claim.recipientId,
-        title: "Pickup reminder",
-        message: `Pickup deadline in ~${minutesLeft} minutes for "${claim.listing.foodName}" (${claim.quantity} ${claim.listing.unit.toLowerCase()}). Please head to ${claim.listing.pickupAddress}.`,
-        type: "PICKUP_REMINDER",
-      },
-    ]);
-    sent += 1;
+    payloads.push({
+      userId: claim.recipientId,
+      title: "Pickup reminder",
+      message: `Pickup deadline in ~${minutesLeft} minutes for ${marker}. Please head to ${claim.listing.pickupAddress}.`,
+      type: "PICKUP_REMINDER" as const,
+    });
   }
 
-  return { sent };
+  if (payloads.length > 0) {
+    await createNotifications(prisma, payloads);
+  }
+
+  return { sent: payloads.length };
 }
