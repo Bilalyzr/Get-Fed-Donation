@@ -1,374 +1,350 @@
-# Get Fed 🍽️
+<div align="center">
 
-**Real-Time Surplus Food Coordination & Recovery Platform**
+<img src="public/branding/get-fed-logo-shield.jpg" alt="Get Fed Logo" width="120" />
 
-A mobile-first, role-based, location-aware web application that connects institutions holding time-sensitive surplus food with verified recipients who can collect it before the pickup window expires.
+# Get Fed
 
-> Surplus food isn't wasted because nobody wants it. It's wasted because nobody coordinates in time. This platform is a **real-time allocation engine** — not a donation-posting website.
+**A real-time, location-aware surplus food coordination and recovery platform connecting institutions with verified community recipients before pickup windows expire.**
 
----
+[![Next.js](https://img.shields.io/badge/Next.js-14-000000?style=flat&logo=next.js&logoColor=white)](https://nextjs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=flat&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Prisma](https://img.shields.io/badge/Prisma-6-2D3748?style=flat&logo=prisma&logoColor=white)](https://www.prisma.io/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=flat&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](#-contributing)
 
-## Run it locally (3 commands)
+[**Report Bug**](https://github.com/Bilalyzr/Get-Fed/issues/new?labels=bug) · [**Request Feature**](https://github.com/Bilalyzr/Get-Fed/issues/new?labels=enhancement) · [**Architecture**](#-architecture) · [**Getting Started**](#-getting-started)
 
-```bash
-npm run db:up        # 1. start the database (Docker — safe to re-run)
-npm run dev          # 2. start the app (development, hot reload)
-                     # 3. open http://localhost:7777  ← always this URL
-```
+<img src="gui-test-screenshots/cinematic-landing.png" alt="Get Fed Landing Page" width="700" />
 
-Demo logins (password `Password123!`): `events@college.edu` (provider) · `hope@kitchen.org` (recipient) · `admin@getfed.dev` (admin)
-
-**Production mode instead:** `npm run build` then `npm run start:7777` — same URL.
-> Rule of thumb: stop the dev server (Ctrl+C) before running `npm run build`.
+</div>
 
 ---
 
-## Problem Statement
+## 📑 Table of Contents
 
-College events and canteens regularly end up with usable surplus food while potential recipients lack timely information. Food gets wasted because:
+- [Overview](#-overview)
+- [Key Features](#-key-features)
+- [Tech Stack](#-tech-stack)
+- [Architecture](#-architecture)
+- [Getting Started](#-getting-started)
+  - [Prerequisites](#prerequisites)
+  - [Installation](#installation)
+  - [Environment Variables](#environment-variables)
+- [Usage](#-usage)
+- [Project Structure](#-project-structure)
+- [Testing](#-testing)
+- [Deployment](#-deployment)
+- [Roadmap](#-roadmap)
+- [Contributing](#-contributing)
+- [License](#-license)
+- [Contact](#-contact)
+- [Acknowledgments](#-acknowledgments)
 
-- surplus is discovered late;
-- recipients are not immediately known;
-- quantities and pickup deadlines are unclear;
-- multiple organisations unknowingly claim the same food;
-- cancellations, expiry and collection are never verified or measured.
+---
 
-**Food surplus is fundamentally a coordination, timing and allocation problem.**
+## 🔍 Overview
 
-## Solution
+### The Problem
+College events, campus canteens, and hostels regularly end up with safe, usable surplus food while local shelters and community kitchens lack timely visibility into what is available. Because surplus is discovered late, quantities and pickup deadlines are unclear, and multiple organizations can unknowingly claim the same batch, edible food goes to waste before anyone can collect it.
 
-Get Fed manages the complete lifecycle:
+### The Solution
+Get Fed is a **real-time allocation engine** — not a static donation-posting board. It manages the entire surplus lifecycle end to end:
 
-```
+```text
 SURPLUS IDENTIFIED → LISTING CREATED → VALIDATED → PUBLISHED → MATCHED
 → CLAIMED → RESERVED → PICKUP → QR VERIFIED → COLLECTED → IMPACT RECORDED
 ```
 
-The core engine coordinates **time + location + quantity + matching + partial allocation + cancellation recovery + expiry + verified collection**.
+Providers publish time-bound listings, verified recipients discover nearby food and claim partial or full quantities under database row-level locks, live pickup tracking provides road-route ETAs, and HMAC-signed QR codes verify physical handoff.
+
+### Impact / Results
+- ⚡ **Zero overbooking** under concurrent load via PostgreSQL `SELECT ... FOR UPDATE` row locking and guarded conditional updates
+- ⏱ **1-minute automated expiry & reminder cycle** via Vercel Cron (`/api/cron/expiry`) plus lazy deadline filtering on discovery
+- 🧪 **10 critical PRD edge cases** verified in integration tests (race conditions, double-scans, tampering, cancellation recovery, and role boundaries)
+- 🔒 **4-role RBAC** (`PROVIDER`, `RECIPIENT`, `ADMIN`, `SYSTEM`) with server-side session enforcement and full `AuditLog` traceability
 
 ---
 
-## Architecture
+## ✨ Key Features
 
-A clean **modular monolith** (Next.js full-stack) — no microservices, no Kafka, no blockchain, no ML infrastructure. Correctness first.
+| Feature | Description |
+|---|---|
+| 🔐 **Role-Based Auth & Verification** | NextAuth v4 JWT sessions, bcrypt (cost 12) password hashing, and admin verification gating so only `VERIFIED` recipients can claim food |
+| 📦 **Transaction-Safe Partial Claims** | Multiple recipients can claim portions of a single listing (`PARTIALLY_RESERVED`) without race conditions or negative inventory |
+| 🗺️ **Location-Aware Discovery** | Interactive Leaflet + OpenStreetMap discovery with distance, category, quantity, and deadline-window filters |
+| 📱 **Signed QR Handoff Verification** | 256-bit random claim tokens wrapped in HMAC-signed envelopes, verified server-side with constant-time comparison to prevent double-scans or tampering |
+| 📍 **Live Pickup Tracking** | Consent-first `watchPosition` sharing with OSRM road-route ETAs, hysteresis-based arrival detection, delay alerts, and automatic coordinate deletion on completion |
+| 📊 **Role Dashboards & Analytics** | Dedicated Provider, Recipient, and Admin workspaces with Recharts impact metrics, no-show handling, and CSV/audit reporting |
 
+---
+
+## 🛠 Tech Stack
+
+| Layer | Technologies |
+|---|---|
+| **Frontend** | Next.js 14 (App Router), React 18, TypeScript 5, Tailwind CSS, Framer Motion, React Hook Form, Zod, Lucide React, Recharts |
+| **Backend** | Next.js Route Handlers (Node.js runtime), Auth.js (`next-auth` v4), `bcryptjs` |
+| **Database** | PostgreSQL 16, Prisma ORM (`@prisma/client`) |
+| **Maps, QR & Tracking** | Leaflet, `react-leaflet`, OpenStreetMap, OSRM routing, `qrcode`, `html5-qrcode` |
+| **DevOps & Scheduling** | Docker (local Postgres), Vercel, Vercel Cron (`/api/cron/expiry`) |
+| **Testing** | Vitest (unit, integration, and tracking suites), ESLint, TypeScript (`tsc --noEmit`) |
+
+---
+
+## 🏗 Architecture
+
+Get Fed is built as a **modular monolith** in Next.js — prioritizing transactional correctness, low operational overhead, and clear layered boundaries (`UI → API → Validation → Services → DB`).
+
+```mermaid
+flowchart LR
+    Client["Next.js 14 App Router UI\n(Mobile-first React + Tailwind)"] -->|HTTPS| API["Next.js Route Handlers\n(Auth.js · Zod · RBAC · Rate Limit)"]
+    API --> Services["Domain Services\n(listing · claim · matching · tracking · qr)"]
+    Services --> DB[("PostgreSQL + Prisma\n(SELECT ... FOR UPDATE)")]
+    Services --> Notif["Notifications & AuditLog\n(In-app + optional FCM)"]
+    Services --> OSRM["OSRM Routing\n(Road ETA & Geometry)"]
+    Cron["Vercel Cron\n(Every minute)"] -->|/api/cron/expiry| Services
 ```
-┌────────────────────────────────────────────┐
-│         Next.js 14 (App Router) UI          │
-│   Mobile-first React + Tailwind CSS         │
-└───────────────────┬────────────────────────┘
-                    │ HTTPS
-┌───────────────────▼────────────────────────┐
-│      Next.js Route Handlers (Node.js)       │
-│  Auth.js sessions · Zod validation · RBAC   │
-└───┬───────────────┬───────────────┬────────┘
-    │               │               │
-┌───▼────┐   ┌──────▼──────┐  ┌─────▼─────────┐
-│Postgres│   │  Services   │  │ Notifications │
-│+Prisma │   │ listing ·   │  │ in-app (+FCM  │
-│        │   │ claim ·     │  │   optional)   │
-│ FOR    │   │ matching ·  │  └───────────────┘
-│ UPDATE │   │ analytics   │
-└───┬────┘   └─────────────┘
-    │
-┌───▼─────────────────────────┐
-│  Vercel Cron (every minute) │
-│  Expiry · Pickup reminders  │
-└─────────────────────────────┘
-```
 
-### Layered separation (UI → API → Service → Transaction → DB)
+### Layered Separation
 
 | Layer | Location | Responsibility |
 |---|---|---|
-| UI | `app/**/page.tsx`, `components/` | Mobile-first screens, loading/error states |
-| API | `app/api/**/route.ts` | Auth, RBAC, rate limiting, response shape |
-| Validation | `lib/validators.ts` | Shared Zod schemas (frontend + backend) |
-| Services | `services/` | Business logic, transactions, state machines |
-| Engine libs | `lib/` | Matching, distance, expiry, notifications, audit |
+| **UI** | `app/**/page.tsx`, `components/` | Mobile-first screens, maps, QR scanner/generator, loading & error states |
+| **API** | `app/api/**/route.ts` | Session extraction, RBAC checks, rate limiting, standardized `{ success, data }` responses |
+| **Validation** | `lib/validators.ts` | Shared Zod schemas used across client forms and server handlers |
+| **Services** | `services/` | Transactional business logic, state machines, matching, analytics, QR & tracking |
+| **Engine Libs** | `lib/` | Prisma client, auth config, distance/matching math, expiry worker, audit logging |
 
-## Tech Stack
-
-| Component | Technology |
-|---|---|
-| Frontend | Next.js 14 (App Router), React 18, TypeScript, Tailwind CSS, React Hook Form, Zod, Lucide React, Recharts |
-| Backend | Next.js Route Handlers (Node.js runtime) |
-| Database | PostgreSQL + Prisma ORM |
-| Auth | Auth.js (NextAuth v4) + bcrypt |
-| Maps | Leaflet + OpenStreetMap + Browser Geolocation API |
-| QR | `qrcode` (generation), `html5-qrcode` (scanning) |
-| Notifications | In-app (MVP), Firebase Cloud Messaging (optional) |
-| Scheduled jobs | Vercel Cron |
-| Charts | Recharts |
-| Deployment | Vercel + Neon/Supabase PostgreSQL |
+**Key design decisions:**
+- **Why a modular monolith over microservices?** Surplus allocation requires atomic coordination between listing inventory, claim state, and audit logs. Keeping everything in one Next.js + PostgreSQL deployment eliminates distributed transaction complexity.
+- **Why `SELECT ... FOR UPDATE` + guarded `UPDATE`?** Optimistic locking alone fails noisily under bursty hackathon/event claims. Row-level locking inside a Prisma transaction guarantees inventory can never go negative or overbook.
+- **Why ephemeral live-tracking storage?** Only the latest GPS fix is persisted during an active pickup, and coordinates are wiped immediately upon collection, cancellation, expiry, or stale auto-stop to protect recipient privacy.
 
 ---
 
-## Installation
+## 🚀 Getting Started
 
 ### Prerequisites
 
-- Node.js 18+
-- PostgreSQL 14+ (local install **or** Docker)
+- [Node.js](https://nodejs.org/) `>= 18.x`
+- [Docker](https://www.docker.com/) (recommended for local PostgreSQL) or [PostgreSQL](https://www.postgresql.org/) `>= 14.x`
 
-### 1. Clone & install
-
-```bash
-npm install          # also runs `prisma generate` via postinstall
-```
-
-### 2. Start PostgreSQL (Docker one-liner)
+### Installation
 
 ```bash
-docker run -d --name fws-postgres \
-  -e POSTGRES_USER=fws \
-  -e POSTGRES_PASSWORD=fws_dev_password \
-  -e POSTGRES_DB=getfed \
-  -p 5432:5432 postgres:16-alpine
-```
+# 1. Clone the repository
+git clone https://github.com/Bilalyzr/Get-Fed.git
+cd Get-Fed
 
-### 3. Configure environment
+# 2. Install dependencies (also runs `prisma generate` via postinstall)
+npm install
 
-```bash
+# 3. Set up environment variables
 cp .env.example .env
-# Edit DATABASE_URL if your port/user differs; set a strong AUTH_SECRET:
+# Update DATABASE_URL if needed, and generate a strong AUTH_SECRET:
 #   openssl rand -base64 32
+
+# 4. Start local PostgreSQL via Docker (safe to re-run)
+npm run db:up
+
+# 5. Run database migrations and seed demo data
+npm run db:migrate
+npm run db:seed
+
+# 6. Start the development server
+npm run dev
 ```
 
-### 4. Migrate & seed
+The app will be available at `http://localhost:7777`.
+
+**Production mode locally:**
 
 ```bash
-npm run db:migrate   # prisma migrate dev (creates schema + generates client)
-npm run db:seed      # demo accounts + listings + analytics history
+npm run build
+npm run start:7777
 ```
 
-### 5. Run
+> Stop the dev server (`Ctrl+C`) before running `npm run build`.
 
-```bash
-npm run dev          # http://localhost:3000
-```
+### Environment Variables
 
-### Local cron (optional)
+| Variable | Description | Required | Default |
+|---|---|:---:|---|
+| `DATABASE_URL` | PostgreSQL connection string | ✅ | — |
+| `AUTH_SECRET` | Auth.js JWT signing secret & QR payload HMAC key | ✅ | — |
+| `NEXTAUTH_URL` | Base URL of the application | ✅ | `http://localhost:3000` |
+| `CRON_SECRET` | Bearer token protecting `/api/cron/expiry` | Recommended | — |
+| `FCM_PROJECT_ID` | Firebase project ID for push notifications | ❌ | — |
+| `FCM_SERVICE_ACCOUNT_JSON` | Firebase service account JSON string | ❌ | — |
+| `ROUTING_PROVIDER_URL` | OSRM-compatible routing endpoint for live tracking | ❌ | `https://router.project-osrm.org` |
+| `TRACKING_ARRIVAL_RADIUS_M` | Metres from pickup that counts as arrived | ❌ | `100` |
+| `TRACKING_MAX_ACCURACY_M` | Maximum GPS accuracy (metres) accepted for arrival | ❌ | `50` |
+| `TRACKING_STALE_SECONDS` | Seconds without a GPS fix before marking stale | ❌ | `30` |
+| `TRACKING_PICKUP_BUFFER_MIN` | Safety buffer (minutes) for deadline delay alerts | ❌ | `10` |
+| `TRACKING_AUTO_STOP_STALE_MIN` | Minutes before cron auto-stops silent tracking sessions | ❌ | `15` |
 
-The expiry worker runs automatically on Vercel. Locally you can poll it:
-
-```bash
-while true; do curl -s http://localhost:3000/api/cron/expiry -H "Authorization: Bearer $CRON_SECRET"; sleep 60; done
-```
-
-Discovery also lazily filters by deadline, so expiry is enforced even without the worker.
+> ⚠️ Never commit your `.env` file. Use `.env.example` as the reference.
 
 ---
 
-## Environment Variables
+## 💻 Usage
 
-| Variable | Required | Purpose |
-|---|---|---|
-| `DATABASE_URL` | ✅ | PostgreSQL connection string |
-| `AUTH_SECRET` | ✅ | Auth.js JWT/session signing (also signs QR payloads) |
-| `NEXTAUTH_URL` | ✅ | App base URL |
-| `CRON_SECRET` | recommended | Bearer token protecting `/api/cron/expiry` |
-| `FCM_PROJECT_ID` | optional | Enables FCM push delivery |
-| `FCM_SERVICE_ACCOUNT_JSON` | optional | Service account JSON for FCM |
+### Seeded Demo Accounts
 
-Never commit `.env`. All secrets stay server-side.
-
-## Database Commands
-
-```bash
-npm run db:migrate    # create/apply dev migration
-npm run db:deploy     # apply migrations in production/CI
-npm run db:seed       # seed development/demo data
-npm run db:studio     # Prisma Studio GUI
-npx prisma generate   # regenerate client after schema edits
-```
-
-## Development & Testing
-
-```bash
-npm run dev             # dev server
-npm run build           # prisma generate + production build
-npm run lint            # ESLint
-npm run typecheck       # tsc --noEmit
-npm test                # unit + integration suites
-npm run test:unit       # state machines, matching, QR, validation
-npm run test:integration# 10 PRD edge cases + demo scenario (needs DB)
-npm run verify:demo     # live HTTP end-to-end check (needs running server)
-```
-
-The integration suite covers **all 10 critical PRD edge cases**: concurrent claims, oversized claims, expired listings, cancellation before/after deadline, QR double-scan, wrong token, unauthorized scanner, unverified recipients, self-claims, unauthorized edits, provider cancellation cascade — plus the full §54 demo scenario.
-
----
-
-## User Roles
-
-| Role | Capabilities |
-|---|---|
-| **PROVIDER** | Create/edit/cancel listings, monitor available quantity, view claims, scan recipient QR, no-show handling, analytics |
-| **RECIPIENT** | Discover nearby food (map + filters), claim partial quantities, cancel claims, show QR, track pickups, collection history, preferences |
-| **ADMIN** | Verify/suspend users, manage listings & claims, monitor no-shows, platform analytics, audit trail & CSV export |
-| **SYSTEM** | Matching, expiry, reminders, notifications, analytics, state transitions |
-
-## Demo Accounts (seeded — password for all: `Password123!`)
+All seeded accounts share the password `Password123!`:
 
 | Role | Email | Notes |
 |---|---|---|
-| ADMIN | `admin@getfed.dev` | Verify recipients from `/admin/recipients` |
-| PROVIDER | `events@college.edu` | Has the 60-meal Biryani listing |
-| PROVIDER | `canteen@college.edu` | Sandwich platters (partially reserved) |
-| PROVIDER | `mess@hostel.edu` | Bakery surplus |
-| RECIPIENT | `hope@kitchen.org` | **Verified** — primary demo claimer |
-| RECIPIENT | `contact@greenplate.org` | **Verified** |
-| RECIPIENT | `hello@annashelter.org` | **Verified** |
-| RECIPIENT | `new@ngo.org` | **PENDING** — for the admin verification demo |
+| `ADMIN` | `admin@getfed.dev` | Verify pending recipients at `/admin/recipients` |
+| `PROVIDER` | `events@college.edu` | Manages the 60-meal Vegetable Biryani listing |
+| `PROVIDER` | `canteen@college.edu` | Sandwich platters (partially reserved) |
+| `PROVIDER` | `mess@hostel.edu` | Bakery surplus |
+| `RECIPIENT` | `hope@kitchen.org` | **Verified** — primary demo claimer |
+| `RECIPIENT` | `contact@greenplate.org` | **Verified** |
+| `RECIPIENT` | `hello@annashelter.org` | **Verified** |
+| `RECIPIENT` | `new@ngo.org` | **Pending** — for testing admin verification |
 
-## Hackathon Demo Flow (~3 minutes, PRD §109)
+### API Example
 
-1. **Problem** — “An event just ended; 60 meals must go within 90 minutes.”
-2. **Provider** (`events@college.edu`) → *New Listing* → Vegetable Biryani, 60 portions, deadline +90 min → Publish.
-3. **Recipient** (`hope@kitchen.org`, second device/browser) → *Discover Food* → sees the listing with live countdown and distance.
-4. **Claim 40** → provider dashboard instantly shows **40 reserved / 20 available**, status `PARTIALLY_RESERVED`.
-5. **QR** — recipient opens *My QR*; provider opens *Scanner* and scans → **server verifies token** → `COLLECTED`.
-6. **Dashboard** — “40 meals recovered” on provider & admin impact analytics.
-7. Optional: cancel a claim before deadline → watch quantity restore live.
+All API routes return `{ success: true, data }` or `{ success: false, code, message }`:
 
----
+```bash
+# Discover active surplus food listings within 5 km
+curl "http://localhost:7777/api/listings?maxDistanceKm=5"
+```
 
-## API Overview
+<details>
+<summary><b>📸 More Screenshots</b></summary>
 
-All responses use `{ success, data }` / `{ success: false, code, message }` with standardized error codes (`LISTING_EXPIRED`, `INSUFFICIENT_QUANTITY`, `RECIPIENT_NOT_VERIFIED`, `INVALID_TOKEN`, `ALREADY_COLLECTED`, `INVALID_STATE`, `VALIDATION_ERROR`, …).
+| Dashboard | Login |
+|---|---|
+| <img src="gui-test-screenshots/palette-dashboard.png" alt="Dashboard" width="350" /> | <img src="gui-test-screenshots/login-redesign.png" alt="Login" width="350" /> |
 
-### Authentication
-| Method | Path | Description |
-|---|---|---|
-| POST | `/api/auth/register` | Register provider/recipient |
-| POST | `/api/auth/login` (NextAuth credentials) | Sign in |
-| POST | `/api/auth/logout` | Sign out |
+| Admin Overview | Hero View |
+|---|---|
+| <img src="gui-test-screenshots/admin-overview-fixed.png" alt="Admin Overview" width="350" /> | <img src="gui-test-screenshots/landing-redesign-hero.png" alt="Landing Hero" width="350" /> |
 
-### Listings
-| Method | Path | Description |
-|---|---|---|
-| POST | `/api/listings` | Create listing (validated, triggers matching) |
-| GET | `/api/listings` | Discovery with filters (distance, quantity, category, deadline window, pagination) |
-| GET | `/api/listings/:id` | Listing detail |
-| PATCH | `/api/listings/:id` | Provider edit (owner-only) |
-| POST | `/api/listings/:id/cancel` | Provider cancellation cascade |
-| GET | `/api/listings/:id/matches` | Ranked recipient matches |
+</details>
 
-### Claims
-| Method | Path | Description |
-|---|---|---|
-| POST | `/api/listings/:id/claims` | **Transaction-safe partial claim** |
-| GET | `/api/claims/me` | My claims (+status filter) |
-| POST | `/api/claims/:id/cancel` | Cancel (restores only before deadline) |
-| POST | `/api/claims/:id/pickup` | Recipient “on the way” |
-| POST | `/api/claims/:id/confirm` | QR collection confirm (URL-id bound) |
-| POST | `/api/claims/scan/verify` | Scanner endpoint (signed QR envelope) |
-| GET | `/api/claims/:id/qr` | Signed QR payload for recipient |
-| POST | `/api/claims/:id/noshow` | Provider no-show handling |
+<details>
+<summary><b>📡 API Endpoints Overview</b></summary>
 
-### Dashboards & admin
-| Method | Path | Description |
-|---|---|---|
-| GET | `/api/dashboard/provider` / `recipient` / `admin` | Role dashboards |
-| GET | `/api/provider/listings` · `/api/provider/claims` · `/api/provider/analytics` | Provider workspace |
-| GET | `/api/admin/users` · `/listings` · `/claims` · `/analytics` | Admin console |
-| POST | `/api/admin/users/:id/verify` | Verification status changes |
-| GET/PATCH | `/api/notifications` | In-app notifications |
-| GET | `/api/cron/expiry` | Expiry + reminder worker (cron-secret protected) |
+- **Auth:** `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`
+- **Listings:** `POST /api/listings`, `GET /api/listings`, `GET /api/listings/:id`, `PATCH /api/listings/:id`, `POST /api/listings/:id/cancel`, `GET /api/listings/:id/matches`
+- **Claims & QR:** `POST /api/listings/:id/claims`, `GET /api/claims/me`, `POST /api/claims/:id/cancel`, `POST /api/claims/:id/pickup`, `GET /api/claims/:id/qr`, `POST /api/claims/scan/verify`, `POST /api/claims/:id/confirm`, `POST /api/claims/:id/noshow`
+- **Live Tracking:** `POST /api/claims/:id/tracking/start`, `POST /api/claims/:id/tracking/location`, `GET /api/claims/:id/tracking`, `POST /api/claims/:id/tracking/stop`
+- **Dashboards & Admin:** `GET /api/dashboard/provider`, `GET /api/dashboard/recipient`, `GET /api/dashboard/admin`, `GET /api/provider/*`, `GET /api/admin/*`, `POST /api/admin/users/:id/verify`, `GET/PATCH /api/notifications`, `GET /api/cron/expiry`
+
+</details>
 
 ---
 
-## Important Business Rules
+## 📁 Project Structure
 
-1. **Transaction-safe allocation** — claims run inside a PostgreSQL transaction with `SELECT … FOR UPDATE` row locking plus a guarded conditional `UPDATE`. Concurrent claims can never overbook; quantity can never go negative.
-2. **Partial claims** — 60 meals can serve several recipients; the listing stays `PARTIALLY_RESERVED` until availability hits zero.
-3. **Centralized state machines** — listing (`DRAFT→AVAILABLE→PARTIALLY_RESERVED→FULLY_RESERVED→PICKUP_IN_PROGRESS→COLLECTED`, plus `EXPIRED`/`CANCELLED`) and claim (`REQUESTED→RESERVED→PICKUP_IN_PROGRESS→COLLECTED`, plus `CANCELLED`/`NO_SHOW`/`EXPIRED`). Invalid transitions are impossible.
-4. **Only VERIFIED recipients claim** — enforced at the API layer *and* re-checked inside the claim transaction.
-5. **Expired listings vanish** — the cron worker marks `EXPIRED`, zeroes availability and closes outstanding claims; discovery filters by deadline as a second guard.
-6. **Cancellation recovery** — before deadline: quantity restored and re-notified; after deadline: nothing restored (PRD §24).
-7. **Secure QR** — 256-bit random claim token + HMAC-signed envelope; verified server-side with constant-time comparison. Double scans → `ALREADY_COLLECTED`; tampered codes → `INVALID_TOKEN`; non-owner scans → `FORBIDDEN`.
-8. **Privacy** — recipients see organisation names only; phones/emails never exposed across roles.
-9. **Auditability** — listing/claim/collection/expiry/verification events land in `AuditLog` with actor + JSON metadata.
-10. **North-star metric** — successfully *collected* surplus quantity, not listing count.
-
-## Security Summary
-
-- bcrypt password hashing (cost 12), never plaintext
-- Auth.js JWT sessions; identity always derived server-side (never from request bodies)
-- Role checks in middleware **and** every protected route handler
-- Zod validation on both client and server (backend authoritative)
-- Rate limiting on auth, listing creation, claiming and QR scanning
-- Error sanitization — raw database errors never reach clients
-- QR tokens cryptographically bound to claims; server-side verification only
+```text
+food-worth-saving/
+├── app/
+│   ├── api/                  # Route Handlers (auth, listings, claims, tracking, dashboards, admin, cron)
+│   ├── provider/             # Provider workspace (dashboard, listings, claims, scanner, analytics)
+│   ├── recipient/            # Recipient workspace (dashboard, discovery, claims, qr, profile)
+│   ├── admin/                # Admin console (overview, users, providers, recipients, listings, claims, analytics, reports)
+│   ├── login/ · register/    # Public authentication pages
+│   └── about/ · how-it-works/
+├── components/               # FoodCard, ClaimModal, MapView, QRGenerator, QRScanner, MetricCard, StatusBadge, CountdownTimer, AppShell
+├── services/                 # Transactional core (listing, claim, matching, analytics, dashboard, discovery, qr, tracking)
+├── lib/                      # Auth, Prisma client, API error/rate-limit helpers, Zod validators, state machines, expiry, audit
+├── prisma/
+│   ├── schema.prisma         # Database schema
+│   ├── migrations/           # SQL migrations
+│   └── seed.ts               # Demo accounts, listings, and analytics seed
+├── public/                   # Brand assets, fonts, favicon
+├── scripts/                  # verify-demo.mjs, stop.mjs, install-hooks.mjs
+├── tests/
+│   ├── unit.test.ts          # State machines, matching, QR crypto, validation
+│   ├── integration.test.ts   # 10 PRD edge cases & end-to-end demo scenario
+│   └── tracking.test.ts      # Live pickup tracking, hysteresis, and privacy rules
+├── .env.example
+├── package.json
+└── vercel.json               # Cron schedule for /api/cron/expiry
+```
 
 ---
 
-## Deployment (Vercel + Neon/Supabase)
+## 🧪 Testing
 
-1. **Database** — create a PostgreSQL database on [Neon](https://neon.tech) or [Supabase](https://supabase.com) and copy the connection string.
-2. **Push & import** — push the repo to GitHub and import it into Vercel.
-3. **Environment variables** (Vercel → Settings → Environment Variables):
-   - `DATABASE_URL` (Neon/Supabase pooled connection string)
-   - `AUTH_SECRET` (`openssl rand -base64 32`)
-   - `NEXTAUTH_URL` (`https://your-app.vercel.app`)
-   - `CRON_SECRET` (random string)
-4. **Migrate** — from your machine with the production `DATABASE_URL`:
+```bash
+npm test                  # Run all Vitest suites
+npm run test:unit         # Unit tests (state machines, matching, QR, validation)
+npm run test:integration  # Integration tests (10 PRD edge cases — requires DB)
+npm run lint              # Run ESLint
+npm run typecheck         # Run TypeScript type checking (tsc --noEmit)
+npm run verify:demo       # Live HTTP end-to-end check (requires running server)
+```
+
+---
+
+## 📦 Deployment
+
+Get Fed is configured for **Vercel + Neon/Supabase PostgreSQL**:
+
+1. Create a PostgreSQL database on [Neon](https://neon.tech) or [Supabase](https://supabase.com) and copy the pooled connection string.
+2. Import `Bilalyzr/Get-Fed` into Vercel and configure `DATABASE_URL`, `AUTH_SECRET`, `NEXTAUTH_URL`, and `CRON_SECRET` in **Settings → Environment Variables**.
+3. Apply production migrations from your machine:
    ```bash
    DATABASE_URL="postgresql://..." npx prisma migrate deploy
    ```
-   Optionally seed demo data the same way (`npm run db:seed` with the prod URL — remove afterwards or keep for the demo).
-5. **Cron** — `vercel.json` already registers `/api/cron/expiry` every minute; Vercel automatically sends `Authorization: Bearer <CRON_SECRET>`.
-6. Deploy 🚀 — subsequent pushes auto-deploy.
+4. Deploy — `vercel.json` automatically schedules `/api/cron/expiry` every minute with `Authorization: Bearer <CRON_SECRET>`.
 
 ---
 
-## Project Structure
+## 🗺 Roadmap
 
-```
-get-fed/
-├── app/
-│   ├── api/                  # Route Handlers (auth, listings, claims, dashboards, admin, cron)
-│   ├── provider/             # dashboard, listings, claims, scanner, analytics
-│   ├── recipient/            # dashboard, food discovery, claims, qr, profile
-│   ├── admin/                # overview, users, providers, recipients, listings, claims, analytics, reports
-│   ├── login/ · register/    # public auth pages
-│   └── about/ · how-it-works/
-├── components/               # FoodCard, ClaimModal, MapView, QRGenerator, QRScanner, MetricCard, StatusBadge, CountdownTimer, NotificationBell, AppShell, Toast
-├── services/                 # listing, claim (transactional core), matching, analytics, dashboard, discovery, qr
-├── lib/                      # auth, prisma, api (errors/rate limit), validators, state-machine, distance, matching, expiry, notifications, audit
-├── prisma/
-│   ├── schema.prisma
-│   ├── migrations/
-│   └── seed.ts
-├── tests/                    # unit + integration (10 PRD edge cases)
-├── scripts/verify-demo.mjs   # live HTTP end-to-end verification
-└── vercel.json               # cron schedule
-```
+- [x] Role-based authentication & admin recipient verification
+- [x] Transaction-safe partial claims with PostgreSQL row locking
+- [x] Map-based surplus discovery & ranked recipient matching
+- [x] HMAC-signed QR verification & audit logging
+- [x] Live pickup tracking with OSRM road-route ETAs & privacy auto-wipe
+- [ ] Optional Firebase Cloud Messaging (FCM) push notifications enabled in production
+- [ ] Multi-language (i18n) support
+- [ ] Automated CI/CD test workflow via GitHub Actions
+
+See [open issues](https://github.com/Bilalyzr/Get-Fed/issues) for the full list of proposed features and known issues.
 
 ---
 
-Built for hackathon judging — every screen connects to real logic, every workflow to the database, every critical rule to server-side enforcement.
+## 🤝 Contributing
+
+Contributions are welcome! Here's how to get started:
+
+1. Fork the project
+2. Create your feature branch: `git checkout -b feature/amazing-feature`
+3. Commit your changes: `git commit -m "feat: add amazing feature"`
+4. Push to the branch: `git push origin feature/amazing-feature`
+5. Open a Pull Request
 
 ---
 
-## Live Pickup Tracking (Zomato-style journeys)
+## 📄 License
 
-Recipients can share their live location during an active pickup; the authorised provider follows the journey on a map with road-route ETA, and both sides get arrival / delay / stale-location alerts. Collection still requires the existing QR verification — arrival alone never completes a claim.
+This repository does not currently include a `LICENSE` file. Contact the repository owner for licensing terms before commercial redistribution.
 
-### How it works
-1. Recipient opens **My Claims → Live track** and explicitly presses **Start sharing** (consent-first; permission-denied still allows navigation + QR).
-2. `watchPosition` fixes are throttled to ~5 s and POSTed to `POST /api/claims/:id/tracking/location` (validated: ranges, accuracy, clock-skew, rate limits, payload size).
-3. Server persists **only the latest fix** (no GPS history) and calls an OSRM-compatible routing service (`ROUTING_PROVIDER_URL`) for road distance/duration/geometry — failures degrade to an explicit "routing unavailable" state, never fake road numbers.
-4. Arrival = 2 consecutive fixes within 100 m with ≤ 50 m accuracy (hysteresis prevents GPS-drift flapping); provider + recipient get one deduplicated alert.
-5. Delay alert fires once when ETA + 10-min buffer exceeds the pickup deadline; a 30 s silent gap marks the location stale for both dashboards.
-6. Tracking auto-stops on cancellation, expiry, no-show or QR-verified collection — live coordinates are cleared immediately (retention policy). The cron job also reaps silent sessions.
+---
 
-### Endpoints
-`POST /api/claims/:id/tracking/start` · `POST .../tracking/location` · `GET .../tracking` (recipient or listing provider only) · `POST .../tracking/stop`
+## 📬 Contact
 
-### Configuration (see `.env.example`)
-`ROUTING_PROVIDER_URL`, `TRACKING_ARRIVAL_RADIUS_M`, `TRACKING_MAX_ACCURACY_M`, `TRACKING_STALE_SECONDS`, `TRACKING_PICKUP_BUFFER_MIN`, `TRACKING_AUTO_STOP_STALE_MIN`
+Project Link: [https://github.com/Bilalyzr/Get-Fed](https://github.com/Bilalyzr/Get-Fed)
 
-### Privacy
-Only the claim's recipient and the listing's provider can ever read a position, only while the claim is eligible and sharing is active. Coordinates never appear in URLs or logs, and are deleted when sharing stops.
+---
+
+## 🙏 Acknowledgments
+
+- [Next.js](https://nextjs.org/) & [Prisma](https://www.prisma.io/)
+- [Leaflet](https://leafletjs.com/) & [OpenStreetMap](https://www.openstreetmap.org/)
+- [Project OSRM](https://project-osrm.org/) for open-source road routing
+- [Recharts](https://recharts.org/) & [Lucide Icons](https://lucide.dev/)
+
+<div align="center">
+
+⭐ **If you found this useful, consider giving it a star!** ⭐
+
+</div>
